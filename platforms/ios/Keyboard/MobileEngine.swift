@@ -93,6 +93,8 @@ final class MobileEngine {
     private var choices: [(text: String, core: Int?)] = []
     private var decoded = Snapshot()
     private var handwriting: HandwritingRecognizer?
+    /// 表情拼音搜索的会话（内核 emoji 解码器：141 表情带拼音别名）。
+    private var emojiSession: OpaquePointer?
     private var layers: URL?
     private var composerCache: MobilePhraseComposer?
     private var syllableTableCache: Set<String>?
@@ -208,7 +210,10 @@ final class MobileEngine {
         return number
     }
     func whenIdle(_ completion: @escaping () -> Void) { queue.async { DispatchQueue.main.async(execute: completion) } }
-    deinit { if let session { liana_free(session) } }
+    deinit {
+        if let session { liana_free(session) }
+        if let emojiSession { liana_free(emojiSession) }
+    }
     /// 学会的词（输入教练面板用）。按学习次数从多到少。
     func learnedWords(preview: Bool = false) -> [(word: String, count: Int)] {
         database().allLearned(limit: preview ? 12 : 40)
@@ -430,6 +435,29 @@ final class MobileEngine {
                 }
             }
             merged = learnedPart.sorted { $0.learned > $1.learned } + tagPart + rest
+        }
+        // 7) 表情拼音搜索（表情 P2）：内核 emoji 解码器自带 141 表情的拼音别名
+        //    （daxiao → 😄）。排在候选末尾，不挤压词条；二字以上的字母输入才触发。
+        if raw.count >= 2 {
+            if emojiSession == nil {
+                let base = bundle.url(forResource: "base", withExtension: "ifd")?.path
+                let folder = layers ?? MobileLexicon.directory.appendingPathComponent("dicts")
+                emojiSession = liana_new_with_layers("emoji", base, folder.path)
+            }
+            if let emojiSession {
+                _ = liana_clear(emojiSession)
+                for character in raw { _ = liana_feed(emojiSession, String(character)) }
+                if let pointer = liana_composition_json(emojiSession) {
+                    let data = Data(String(cString: pointer).utf8)
+                    liana_free_string(pointer)
+                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let items = object["candidates"] as? [[String: Any]] {
+                        for item in items.prefix(4) {
+                            if let text = item["text"] as? String { add(text, nil) }
+                        }
+                    }
+                }
+            }
         }
         choices = Array(merged.prefix(Self.candidateLimit)).map { ($0.text, $0.core) }
         if mode == "t9" {
