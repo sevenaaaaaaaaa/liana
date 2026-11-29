@@ -302,20 +302,30 @@ final class MobileEngine {
             seen.insert(text)
             merged.append(MergedCandidate(text: text, core: core, learned: learned))
         }
-        // 1) 本地词库整串精确命中（含用户学习/钉选/快捷词），优先级最高。
+        // 1) 用户教过的：快捷词 + 学习过的整串（最高优先——「越用越好用」的主体）。
+        if !raw.isEmpty {
+            switch mode {
+            case "pinyin", "flypy", "mspy", "zrm":
+                if pinyin.allSatisfy({ $0.isASCII && $0.isLetter }), mode == "pinyin" {
+                    for word in database().shortcuts(pinyin) { add(word.word, nil, learned: 1) }
+                }
+                for word in database().learnedWords(code: raw, limit: 12) {
+                    add(word, nil, learned: 1)
+                }
+            default: break
+            }
+        }
+        // 2) Rust 会话候选（上下文 + 语言模型排序的主引擎；桌面端准确率就来自它。
+        //    普通词库词不再抢在会话前面——那会让字典义硬塞掉 LM 排好的整句。）
+        for candidate in sessionChoices { add(candidate.text, candidate.core) }
+        // 3) 本地词库整串精确命中（普通词，无学习记录的字典义排序）。
         if !raw.isEmpty {
             switch mode {
             case "pinyin", "flypy", "mspy", "zrm":
                 if pinyin.allSatisfy({ $0.isASCII && $0.isLetter }) {
-                    // 导入的快捷词沿用旧行为置顶，按「已学习」看待。
-                    if mode == "pinyin" { for word in database().shortcuts(pinyin) { add(word.word, nil, learned: 1) } }
                     for word in database().exactRanked(pinyin, kind: "pinyin", limit: Self.candidateLimit) {
                         add(word.word, nil, learned: word.learned)
                     }
-                }
-                // 学过的整句可能不在词库里；放在精确层之后，交给 learned 排序去重。
-                for word in database().learnedWords(code: raw, limit: Self.candidateLimit) {
-                    add(word, nil, learned: 1)
                 }
             case "t9":
                 // 多读音消歧：94264 = xiang / zhang，同码词按读音分组轮询交错，
@@ -346,9 +356,7 @@ final class MobileEngine {
                 break
             }
         }
-        // 2) Rust 会话候选（整句、纠错、简拼、词频与学习重排都在会话内完成）。
-        for candidate in sessionChoices { add(candidate.text, candidate.core) }
-        // 3) 分段组合：优先级低于会话；会话已占满 9 个空位时追加也不会进候选栏。
+        // 4) 分段组合：优先级低于会话；会话已占满 9 个空位时追加也不会进候选栏。
         if merged.count < Self.candidateLimit, !raw.isEmpty {
             if mode == "t9" {
                 for text in composer().candidates(raw, kind: "t9", limit: Self.candidateLimit) { add(text, nil) }
@@ -356,7 +364,7 @@ final class MobileEngine {
                 for text in composer().candidates(pinyin, kind: "pinyin", limit: Self.candidateLimit) { add(text, nil) }
             }
         }
-        // 4) 兜底：任何合法拼音都要有候选（逐音节取单字）。
+        // 5) 兜底：任何合法拼音都要有候选（逐音节取单字）。
         if merged.isEmpty, !raw.isEmpty, ["pinyin", "t9", "flypy", "mspy", "zrm"].contains(mode) {
             if let fallback = syllableFallback(pinyin: pinyin, raw: raw) { add(fallback, nil) }
         }
@@ -364,8 +372,9 @@ final class MobileEngine {
         if merged.isEmpty, !raw.isEmpty, mode == "wubi" || (mode == "en" && session == nil) {
             for word in database().lookup(raw, kind: mode) { add(word.word, nil) }
         }
-        // 5) 排序重排：学习过的词**全局**提权（选过就往前排——以前只有地点/人物
+        // 6) 排序重排：学习过的词**全局**提权（选过就往前排——以前只有地点/人物
         //    上下文标签命中时才生效，用户感觉「越用越不好用」）；标签组次之。
+        //    学习词按学习次数分级：学得多的排更前，同次数保持词频序。
         if merged.count > 1 {
             let tag = contextTag()
             var learnedPart: [MergedCandidate] = []
@@ -380,7 +389,7 @@ final class MobileEngine {
                     rest.append(candidate)
                 }
             }
-            merged = learnedPart + tagPart + rest
+            merged = learnedPart.sorted { $0.learned > $1.learned } + tagPart + rest
         }
         choices = Array(merged.prefix(Self.candidateLimit)).map { ($0.text, $0.core) }
         if mode == "t9" {
