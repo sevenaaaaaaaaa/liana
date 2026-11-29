@@ -71,6 +71,9 @@ run verification-code \
 run kaomoji-catalog \
   platforms/ios/Keyboard/KaomojiCatalog.swift \
   platforms/ios/Tests/KaomojiCatalogTests.swift
+run t9-disambiguator \
+  platforms/ios/Keyboard/T9Disambiguator.swift \
+  platforms/ios/Tests/T9DisambiguatorTests.swift
 
 echo
 echo "通过 ${PASSED}，失败 ${FAILED}"

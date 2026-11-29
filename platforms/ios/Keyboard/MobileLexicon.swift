@@ -192,11 +192,16 @@ final class MobileLexicon {
 
     /// 整串精确命中并返回学习次数（用于「学习 > 上下文 > 会话」排序）。
     func exactRanked(_ key: String, kind: String, limit: Int = 9) -> [(word: String, frequency: Int, learned: Int)] {
+        exactRankedWithCode(key, kind: kind, limit: limit).map { ($0.word, $0.frequency, $0.learned) }
+    }
+
+    /// 同上，但带读音 code——T9 多读音消歧（94264 = xiang/zhang）按读音分组要用。
+    func exactRankedWithCode(_ key: String, kind: String, limit: Int = 32) -> [(word: String, code: String, frequency: Int, learned: Int)] {
         guard !key.isEmpty, key.count <= 64 else { return [] }
         let column = kind == "t9" ? "digits" : "code"
         let realKind = kind == "t9" ? "pinyin" : kind
         let layer = hasBase ? " UNION ALL SELECT word,code,freq,kind FROM base.words WHERE kind=? AND \(column)=?" : ""
-        let sql = "SELECT w.word,MAX(w.freq),MAX(IFNULL(l.n,0)) AS learned FROM (SELECT word,code,freq,kind FROM words WHERE kind=? AND \(column)=?\(layer)) w LEFT JOIN learned l ON l.word=w.word AND l.code=? GROUP BY w.word ORDER BY learned DESC, MAX(w.freq) DESC LIMIT ?"
+        let sql = "SELECT w.word,w.code,MAX(w.freq),MAX(IFNULL(l.n,0)) AS learned FROM (SELECT word,code,freq,kind FROM words WHERE kind=? AND \(column)=?\(layer)) w LEFT JOIN learned l ON l.word=w.word AND l.code=? GROUP BY w.word,w.code ORDER BY learned DESC, MAX(w.freq) DESC LIMIT ?"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
@@ -205,9 +210,9 @@ final class MobileLexicon {
         args.append(key)
         for (i, value) in args.enumerated() { sqlite3_bind_text(statement, Int32(i + 1), value, -1, transient) }
         sqlite3_bind_int(statement, Int32(args.count + 1), Int32(limit))
-        var output: [(word: String, frequency: Int, learned: Int)] = []
+        var output: [(word: String, code: String, frequency: Int, learned: Int)] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            output.append((text(statement, 0), Int(sqlite3_column_int64(statement, 1)), Int(sqlite3_column_int64(statement, 2))))
+            output.append((text(statement, 0), text(statement, 1), Int(sqlite3_column_int64(statement, 2)), Int(sqlite3_column_int64(statement, 3))))
         }
         return output
     }

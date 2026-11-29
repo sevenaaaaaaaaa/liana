@@ -278,6 +278,7 @@ final class MobileEngine {
         choices = []
         var preedit = raw
         var sessionChoices: [(text: String, core: Int?)] = []
+        var t9ReadingHints: String?
         if let session, let pointer = liana_composition_json(session) {
             let data = Data(String(cString: pointer).utf8)
             liana_free_string(pointer)
@@ -317,9 +318,16 @@ final class MobileEngine {
                     add(word, nil, learned: 1)
                 }
             case "t9":
-                for word in database().exactRanked(raw, kind: "t9", limit: Self.candidateLimit) {
-                    add(word.word, nil, learned: word.learned)
+                // 多读音消歧：94264 = xiang / zhang，同码词按读音分组轮询交错，
+                // 每个可能的读音都进候选第一屏——以前高频单族读音会把另一族挤下候选栏，
+                // 用户完全没有换读音的办法。
+                let t9Words = database().exactRankedWithCode(raw, kind: "t9", limit: 64).map {
+                    T9Disambiguator.Word(text: $0.word, reading: $0.code, frequency: $0.frequency, learned: $0.learned)
                 }
+                for word in T9Disambiguator.interleaved(words: t9Words) {
+                    add(word.text, nil, learned: word.learned)
+                }
+                t9ReadingHints = T9Disambiguator.readingHints(of: t9Words)
                 for word in database().learnedWords(code: raw, limit: Self.candidateLimit) {
                     add(word, nil, learned: 1)
                 }
@@ -356,15 +364,17 @@ final class MobileEngine {
         if merged.isEmpty, !raw.isEmpty, mode == "wubi" || (mode == "en" && session == nil) {
             for word in database().lookup(raw, kind: mode) { add(word.word, nil) }
         }
-        // 5) 上下文重排：学习过 > 上下文类别命中 > 原顺序（会话/词频）。
-        if let tag = contextTag(), merged.count > 1 {
+        // 5) 排序重排：学习过的词**全局**提权（选过就往前排——以前只有地点/人物
+        //    上下文标签命中时才生效，用户感觉「越用越不好用」）；标签组次之。
+        if merged.count > 1 {
+            let tag = contextTag()
             var learnedPart: [MergedCandidate] = []
             var tagPart: [MergedCandidate] = []
             var rest: [MergedCandidate] = []
             for candidate in merged {
                 if candidate.learned > 0 {
                     learnedPart.append(candidate)
-                } else if database().hasTag(candidate.text, tag: tag) {
+                } else if let tag, database().hasTag(candidate.text, tag: tag) {
                     tagPart.append(candidate)
                 } else {
                     rest.append(candidate)
@@ -374,8 +384,9 @@ final class MobileEngine {
         }
         choices = Array(merged.prefix(Self.candidateLimit)).map { ($0.text, $0.core) }
         if mode == "t9" {
-            // 九宫格内部缓冲是数字串，顶栏只展示可读拼音，避免「顶栏莫名多出数字」。
-            preedit = raw.isEmpty ? "" : (composer().reading(raw, kind: "t9") ?? "九宫格")
+            // 九宫格内部缓冲是数字串，顶栏展示可读拼音；多读音时列出全部候选读音
+            // （xiang · zhang），明确告诉用户「这些读音都在候选里」。
+            preedit = raw.isEmpty ? "" : (t9ReadingHints ?? (composer().reading(raw, kind: "t9") ?? "九宫格"))
         }
         decoded = Snapshot(raw: raw, preedit: preedit, candidates: choices.map(\.text))
     }
