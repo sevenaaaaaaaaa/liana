@@ -72,6 +72,13 @@ class KeyboardViewController: UIInputViewController {
     private var adjustmentPanel: UIView?
     /// 输入教练面板（周报 + 学习词）。单独存一份，避免和工具面板/手感面板抢同一块。
     private var coachPanel: UIView?
+    /// 「剪贴」入口自己的落地面板：剪贴板内容 + 跨设备收发动作。
+    private var clipboardPanel: ClipboardPanel?
+    /// 当前面板由哪个 dock 入口打开（高亮跟随点击的入口，而不是全部挂在「更多」上）。
+    private var activePanelEntryID: String?
+    private var clipboardEntry: UIButton?
+    private var filesEntry: UIButton?
+    private var facesEntry: UIButton?
     private var devicePanel: BluetoothDevicePanel?
     /// 长按滑动后弹出的临时条（数字/字母选择、常用短语）。
     private var gesturePanel: UIView?
@@ -171,6 +178,7 @@ class KeyboardViewController: UIInputViewController {
         InputCoach.shared.flush()
         visibleForInput = false
         featurePanel?.removeFromSuperview(); featurePanel = nil
+        clipboardPanel?.removeFromSuperview(); clipboardPanel = nil
         adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
         closeGesturePanel(); hideGestureHint()
         rawInput = ""; candidateRaw = ""; candidates = []; composingText = ""
@@ -289,13 +297,22 @@ class KeyboardViewController: UIInputViewController {
         devices.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(onVoiceHold(_:))))
         entryDock.addArrangedSubview(devices)
         let clipboard = railEntry("doc.on.clipboard", title: "剪贴", label: "剪贴板", id: "clip.open")
-        clipboard.addAction(UIAction { [weak self] _ in self?.openTools(section: 2) }, for: .touchUpInside)
+        clipboardEntry = clipboard
+        clipboard.addAction(UIAction { [weak self] _ in self?.toggleClipboard() }, for: .touchUpInside)
         entryDock.addArrangedSubview(clipboard)
         let files = railEntry("tray.and.arrow.down", title: "文件", label: "发送文件", id: "file.open")
-        files.addAction(UIAction { [weak self] _ in self?.receiveFromDock() }, for: .touchUpInside)
+        filesEntry = files
+        files.addAction(UIAction { [weak self] _ in
+            self?.activePanelEntryID = "file.open"
+            self?.receiveFromDock()
+        }, for: .touchUpInside)
         entryDock.addArrangedSubview(files)
         let faces = railEntry("face.smiling", title: "表情", label: "表情", id: "faces.open")
-        faces.addAction(UIAction { [weak self] _ in self?.openTools(section: 1) }, for: .touchUpInside)
+        facesEntry = faces
+        faces.addAction(UIAction { [weak self] _ in
+            self?.activePanelEntryID = "faces.open"
+            self?.openTools(section: 1)
+        }, for: .touchUpInside)
         entryDock.addArrangedSubview(faces)
         let tools = railEntry("square.grid.2x2", title: "更多", label: "更多功能：输入工具与命令台", id: "tools.open")
         toolEntry = tools
@@ -455,6 +472,7 @@ class KeyboardViewController: UIInputViewController {
         if let adjustmentPanel { keyboardArea.bringSubviewToFront(adjustmentPanel) }
         if let devicePanel { keyboardArea.bringSubviewToFront(devicePanel) }
         if let featurePanel { keyboardArea.bringSubviewToFront(featurePanel) }
+        if let clipboardPanel { keyboardArea.bringSubviewToFront(clipboardPanel) }
     }
 
     // MARK: - 布局 A：单块（外屏 / 手机）
@@ -726,7 +744,7 @@ class KeyboardViewController: UIInputViewController {
     private func resetKeyboardArea() {
         gesturePanel?.removeFromSuperview(); gesturePanel = nil
         gestureHint?.removeFromSuperview(); gestureHint = nil
-        keyboardArea.subviews.filter { $0 !== adjustmentPanel && $0 !== devicePanel && $0 !== featurePanel && $0 !== coachPanel }.forEach { $0.removeFromSuperview() }
+        keyboardArea.subviews.filter { $0 !== adjustmentPanel && $0 !== devicePanel && $0 !== featurePanel && $0 !== coachPanel && $0 !== clipboardPanel }.forEach { $0.removeFromSuperview() }
         handwritingPanel = nil
         backspaceButtons.removeAll()
         returnButtons.removeAll()
@@ -739,11 +757,25 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - 视图工厂
 
     private func syncToolbarState() {
-        for (button, active) in [(toolEntry, featurePanel != nil), (layoutEntry, adjustmentPanel != nil), (deviceEntry, devicePanel != nil)] {
+        // 高亮跟随点击的入口：面板被谁打开就亮谁，不再全挂在「更多」上。
+        // 没有记录 opener 的旧路径（命令台内部跳转等）仍归「更多」。
+        let featureOpen = featurePanel != nil
+        var states: [(button: UIButton?, active: Bool)] = [
+            (deviceEntry, devicePanel != nil),
+            (clipboardEntry, clipboardPanel != nil),
+            (filesEntry, featureOpen && activePanelEntryID == "file.open"),
+            (facesEntry, featureOpen && activePanelEntryID == "faces.open"),
+            (toolEntry, (featureOpen && (activePanelEntryID == nil || activePanelEntryID == "tools.open")) || commandSheet != nil || coachPanel != nil),
+            (layoutEntry, adjustmentPanel != nil),
+        ]
+        for (button, active) in states {
             guard let button, button.isSelected != active else { continue }
             button.isSelected = active; button.accessibilityValue = active ? "已打开" : nil
             if active { button.accessibilityTraits.insert(.selected) } else { button.accessibilityTraits.remove(.selected) }
             if button === toolEntry { button.setImage(UIImage(systemName: active ? "keyboard" : "square.grid.2x2"), for: .normal) }
+        }
+        if featurePanel == nil && commandSheet == nil && adjustmentPanel == nil && devicePanel == nil && coachPanel == nil && clipboardPanel == nil {
+            activePanelEntryID = nil
         }
     }
 
@@ -808,6 +840,7 @@ class KeyboardViewController: UIInputViewController {
         if let adjustmentPanel { keyboardArea.bringSubviewToFront(adjustmentPanel) }
         if let devicePanel { keyboardArea.bringSubviewToFront(devicePanel) }
         if let featurePanel { keyboardArea.bringSubviewToFront(featurePanel) }
+        if let clipboardPanel { keyboardArea.bringSubviewToFront(clipboardPanel) }
     }
 
     private func applyPreferences(persist: Bool = true) {
@@ -862,6 +895,7 @@ class KeyboardViewController: UIInputViewController {
     private func closeActivePanel() {
         if let panel = adjustmentPanel { adjustmentPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let panel = featurePanel { featurePanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
+        if let panel = clipboardPanel { clipboardPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let panel = devicePanel { panel.stop(); devicePanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let sheet = commandSheet { commandSheet = nil; syncToolbarState(); LianaMotion.dismiss(sheet); return }
         if let panel = coachPanel { coachPanel = nil; LianaMotion.dismiss(panel); return }
@@ -1191,6 +1225,30 @@ class KeyboardViewController: UIInputViewController {
         }
         advanced.addArrangedSubview(holdRow)
         advanced.addArrangedSubview(LianaUI.label("按住后滑动：数字键上滑选字、下滑短语、左右移光标；回车下滑换行；删除键 3 秒上滑清空。", size: 12, muted: true))
+    }
+
+    /// 「剪贴」的落地面板：剪贴板内容 + 跨设备收发。以前这个入口只是把工具
+    /// 面板跳到「同步」tab——用户点剪贴想看的是剪贴板本身。
+    private func toggleClipboard() {
+        closeGesturePanel()
+        if let panel = clipboardPanel { clipboardPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
+        featurePanel?.removeFromSuperview(); featurePanel = nil
+        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
+        devicePanel?.stop(); devicePanel?.removeFromSuperview(); devicePanel = nil
+        activePanelEntryID = "clip.open"
+        let panel = ClipboardPanel()
+        clipboardPanel = panel
+        installPanel(panel)
+        panel.onInsert = { [weak self, weak panel] text in
+            guard let self else { return }
+            if let panel { self.clipboardPanel = nil; LianaMotion.dismiss(panel) }
+            self.syncToolbarState()
+            self.insertText(text)
+            self.announce("已插入剪贴板内容。")
+        }
+        panel.onSendToMac = { [weak self] in self?.clipboardToMac(pull: false) }
+        panel.onReceiveFromMac = { [weak self] in self?.clipboardToMac(pull: true) }
+        panel.onClose = { [weak self] in self?.toggleClipboard() }
     }
 
     private func toggleDevices() {
