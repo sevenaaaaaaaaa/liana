@@ -279,14 +279,17 @@ mod tests {
 
     #[test]
     fn function_words_are_dropped() {
-        assert_eq!(tr("我的", Lang::En), "我");
+        // 词表富化（30178 条）后：我的→My（人工覆盖行）；纯虚词「的」en 列为空 → 整句省略
+        assert_eq!(tr("我的", Lang::En), "My");
         assert_eq!(tr("的", Lang::En), "");
     }
 
     #[test]
     fn unknown_words_are_kept() {
-        let out = tr("饕餮纹", Lang::En);
-        assert_eq!(out, "饕餮纹");
+        // 龘：任何来源都没有的生僻字，保留原文。
+        // 饕餮纹曾是这里的「未知词」样例——词表灌饱后它是真词（taotie motif），不再保留原文。
+        let out = tr("龘", Lang::En);
+        assert_eq!(out, "龘");
     }
 
     #[test]
