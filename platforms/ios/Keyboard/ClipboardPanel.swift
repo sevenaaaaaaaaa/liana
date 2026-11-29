@@ -19,9 +19,9 @@ final class ClipboardPanel: UIView {
 
     private let preview = UILabel()
     private let translationResult = UILabel()
-    private let translationCard: UIView
-    private let translateButton: LianaPressButton
-    private let insertTranslationButton: LianaPressButton
+    private var translationCard: UIView?
+    private var translateButton: LianaPressButton?
+    private var insertTranslationButton: LianaPressButton?
     private var translatedText: String = ""
 
     init() {
@@ -64,7 +64,7 @@ final class ClipboardPanel: UIView {
         translationResult.font = LianaPalette.font(14)
         translationResult.textColor = LianaPalette.ink
         translationCard = LianaUI.card([translationResult], spacing: 4)
-        translationCard.isHidden = true
+        translationCard?.isHidden = true
         self.translateButton = translateButton
         self.insertTranslationButton = insertTranslationButton
         onTranslateTap = { [weak self, weak translateButton] in
@@ -94,7 +94,7 @@ final class ClipboardPanel: UIView {
             codeButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
             stackViews.append(codeButton)
         }
-        stackViews.append(contentsOf: [insert, translationCard, insertTranslationButton, translateButton, actions, note])
+        stackViews.append(contentsOf: [insert, translationCard ?? UIView(), insertTranslationButton ?? UIView(), translateButton ?? UIView(), actions, note])
 
         let stack = LianaUI.vertical(stackViews, spacing: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -133,8 +133,8 @@ final class ClipboardPanel: UIView {
     /// 显示/清除译文结果（云端润色异步回来也走这里）。
     func setTranslationResult(_ text: String?) {
         translatedText = text ?? ""
-        translationCard.isHidden = translatedText.isEmpty
-        insertTranslationButton.isHidden = translatedText.isEmpty
+        translationCard?.isHidden = translatedText.isEmpty
+        insertTranslationButton?.isHidden = translatedText.isEmpty
         translationResult.text = translatedText
     }
 
