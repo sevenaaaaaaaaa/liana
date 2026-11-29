@@ -53,16 +53,27 @@ final class MixedLanguageLine {
         let key = language.rawValue + "|" + trimmed
         if let hit = cache[key] { return hit.isEmpty ? nil : hit }
 
+        // 第一道闸：口语整句直接给地道译文。词表拼接没有语法（你是谁 →
+        // You are who），整句表命中即短路，其余语言不受影响。
+        if language == .en, let idiomatic = ColloquialPhrases.sentenceMatch(trimmed) {
+            cache[key] = idiomatic
+            return idiomatic
+        }
+
         let characters = Array(trimmed)
         var pieces: [String] = []
         var pending = ""
         var index = 0
+        // 诚实降级：整段一个词表/词条都没命中时返回 nil（芯片隐藏），
+        // 不再把原文原样回显伪装成译文。
+        var hadContent = false
 
         func flushPending() {
             if !pending.isEmpty { pieces.append(pending); pending = "" }
         }
 
         func translated(_ term: String) -> String? {
+            if language == .en, let override = ColloquialPhrases.wordOverride(term) { return override }
             if let row = lexicon.gloss(term) { return row[language.column] }
             return language == .en ? lexicon.glossary(term) : nil
         }
@@ -74,6 +85,7 @@ final class MixedLanguageLine {
                 while end < characters.count, Self.isLatinToken(characters[end]) { end += 1 }
                 flushPending()
                 pieces.append(String(characters[index..<end]))
+                hadContent = true
                 index = end
                 continue
             }
@@ -85,6 +97,7 @@ final class MixedLanguageLine {
                     guard let value = translated(candidate) else { continue }
                     flushPending()
                     if !value.isEmpty { pieces.append(value) }
+                    hadContent = true
                     index += length
                     matched = true
                     break
@@ -107,7 +120,12 @@ final class MixedLanguageLine {
         var output = pieces.joined(separator: separator)
         while output.contains("  ") { output = output.replacingOccurrences(of: "  ", with: " ") }
         output = output.trimmingCharacters(in: .whitespaces)
-        guard !output.isEmpty else { return nil }
+        guard hadContent, !output.isEmpty else {
+            // 交给 agent/api 层或诚实隐藏；缓存空值避免同一候选反复空转
+            if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
+            cache[key] = ""
+            return nil
+        }
         if language.capitalizes, let first = output.first, first.isASCII, first.isLetter {
             output = first.uppercased() + output.dropFirst()
         }

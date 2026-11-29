@@ -1670,20 +1670,22 @@ class KeyboardViewController: UIInputViewController {
 
     // MARK: - 候选译文（本地词表 → 可选云端）
 
-    /// 候选变化时刷新译文：先用本地词表立即出结果，云端只做增强（默认关）。
+    /// 候选变化时刷新译文：先用本地词表立即出结果，云端只做「润色草稿」的增强（默认关）。
     private func refreshTranslation() {
         translationWork?.cancel()
         cloud.cancel()
         // 双语模式关掉时整条隐藏：不多占一行，也不做无用的翻译
         guard BilingualSettings.isOn else { setTranslation(""); return }
         guard let top = candidates.first, !top.isEmpty else { setTranslation(""); return }
-        setTranslation(localTranslator()?.translate(top) ?? "")
+        let draft = localTranslator()?.translate(top)
+        setTranslation(draft ?? "")
         let config = translationConfig
         let key = translationKey
         guard config.enabled, config.unusableReason(hasKey: !key.isEmpty) == nil else { return }
+        // 缓存命中由 CloudTranslator 自己短路；0.35s 去抖只挡连续击键
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.cloud.translate(text: top, config: config, apiKey: key) { [weak self] result in
+            self.cloud.translate(text: top, config: config, apiKey: key, draft: draft) { [weak self] result in
                 guard let self, case .success(let text) = result else { return }
                 self.setTranslation(text)
             }
@@ -1726,6 +1728,12 @@ class KeyboardViewController: UIInputViewController {
     /// 长按译文芯片：目标语言、云端开关、导入配置、刷新、隐藏。
     private func openTranslationMenu() {
         var buttons: [UIButton] = []
+        // 云端错误可查：失败不再静默吞掉
+        if let error = cloud.lastErrorText {
+            let errorButton = keyButton("⚠️ \(error)") {}
+            errorButton.isEnabled = false
+            buttons.append(errorButton)
+        }
         for target in TranslationConfig.targets {
             let key = keyButton(target.title) { [weak self] in
                 guard let self else { return }

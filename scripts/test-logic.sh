@@ -62,6 +62,9 @@ run t9-missing-digit \
 run translation-wire \
   platforms/ios/Keyboard/TranslationAPI.swift \
   platforms/ios/Tests/TranslationAPITests.swift
+run colloquial-phrases \
+  platforms/ios/Keyboard/ColloquialPhrases.swift \
+  platforms/ios/Tests/ColloquialPhrasesTests.swift
 
 echo
 echo "通过 ${PASSED}，失败 ${FAILED}"
