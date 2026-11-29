@@ -149,6 +149,68 @@ final class MobilePhraseComposer {
         return result.reversed()
     }
 
+    /// 前 K 个最优分段（beam search）：T9 的 LM 增强需要多个读音序列——
+    /// 94264 可以是 xiang 也可以是 zhang，只取最优分段就没有「换读音」可言。
+    /// 排序口径与 composition 一致：段数少 → 得分（Σlog10 词频）高。
+    func compositionsTopK(_ raw: String, kind: String, k: Int = 3) -> [[Segment]] {
+        guard k > 1 else {
+            guard let best = composition(raw, kind: kind) else { return [] }
+            return [best]
+        }
+        let characters = Array(raw.lowercased())
+        guard !characters.isEmpty, characters.count <= 64 else { return [] }
+        let count = characters.count
+        let unreachable = Int.max
+        // 每个位置保留前 k 个状态：段数少优先，其次得分高
+        struct State {
+            var segments: Int
+            var score: Double
+            var path: [Step]
+        }
+        var beams = Array(repeating: [State](), count: count + 1)
+        beams[0] = [State(segments: 0, score: 0, path: [])]
+        func push(_ array: inout [State], _ state: State) {
+            array.append(state)
+            array.sort { $0.segments == $1.segments ? $0.score > $1.score : $0.segments < $1.segments }
+            if array.count > k { array.removeLast(array.count - k) }
+        }
+        for offset in 0..<count where !beams[offset].isEmpty {
+            let reach = min(count - offset, maxSegmentLength)
+            for length in stride(from: reach, through: 1, by: -1) {
+                let key = String(characters[offset..<(offset + length)])
+                guard let match = exactMatch(key, kind: kind) else { continue }
+                let next = offset + length
+                for state in beams[offset] {
+                    let segments = state.segments + 1
+                    let score = state.score + log10(Double(match.frequency) + 2)
+                    if beams[next].contains(where: { $0.segments == segments && $0.score >= score }) { continue }
+                    push(&beams[next], State(segments: segments, score: score,
+                                             path: state.path + [Step(offset: offset, key: key, words: match.words, codes: match.codes, completed: false)]))
+                }
+            }
+            let tail = String(characters[offset...])
+            guard tail.count < count, let completion = prefixMatch(tail, kind: kind) else { continue }
+            for state in beams[offset] {
+                let segments = state.segments + 1
+                let score = state.score + log10(Double(completion.frequency) + 2)
+                if beams[count].contains(where: { $0.segments == segments && $0.score >= score }) { continue }
+                push(&beams[count], State(segments: segments, score: score,
+                                          path: state.path + [Step(offset: offset, key: tail, words: completion.words, codes: completion.codes, completed: true)]))
+            }
+        }
+        var paths: [[Segment]] = []
+        var seen: Set<String> = []
+        for state in beams[count].sorted(by: { $0.segments == $1.segments ? $0.score > $1.score : $0.segments < $1.segments }) {
+            let segments = state.path.map { Segment(key: $0.key, words: $0.words, codes: $0.codes, completed: $0.completed) }
+            let signature = segments.map(\.key).joined(separator: "|")
+            guard !seen.contains(signature) else { continue }
+            seen.insert(signature)
+            paths.append(segments)
+            if paths.count >= k { break }
+        }
+        return paths
+    }
+
     /// 分段对应的音节数（用于判断「是不是逐字垃圾」）。
     private func syllableCount(of segments: [Segment]) -> Int {
         let syllables = cachedSyllableSet ?? {

@@ -125,7 +125,7 @@ final class MobileEngine {
                     save()
                     if let session { liana_free(session) }; session = nil
                     mode = value; raw = ""; choices = []; handwriting = nil
-                    if !["t9", "wubi", "handwriting"].contains(mode) { createSession() }
+                    if !["wubi", "handwriting"].contains(mode) { createSession(sessionMode: mode == "t9" ? "pinyin" : mode) }
                 case .feed(let text):
                     if externalComposition { committed = commitAll() }
                     if ["t9", "wubi"].contains(mode) {
@@ -260,13 +260,14 @@ final class MobileEngine {
         }
         return output
     }
-    private func createSession() {
+    private func createSession(sessionMode: String? = nil) {
         let base = bundle.url(forResource: "base", withExtension: "ifd")?.path
+        let engineMode = sessionMode ?? mode
         if let sessionFactory {
-            session = sessionFactory(mode, base)
+            session = sessionFactory(engineMode, base)
         } else {
             let folder = layers ?? MobileLexicon.directory.appendingPathComponent("dicts")
-            session = liana_new_with_layers(mode, base, folder.path)
+            session = liana_new_with_layers(engineMode, base, folder.path)
         }
         if let saved = UserDefaults.standard.string(forKey: "user_dict_tsv"), let session { _ = liana_user_import(session, saved) }
         if let session { _ = liana_set_traditional(session, traditional ? 1 : 0) }
@@ -328,6 +329,30 @@ final class MobileEngine {
                     }
                 }
             case "t9":
+                // LM 增强：把前 2 个读音序列喂给 pinyin 会话（桌面同款搭配模型），
+                // 会话排好的组合（含成语/俗语）置前——T9 不再是没有语言模型的二等公民。
+                if let session {
+                    var lmCandidates: [String] = []
+                    for path in composer().compositionsTopK(raw, kind: "t9", k: 2) {
+                        let code = path.map(\.bestCode).joined()
+                        guard !code.isEmpty else { continue }
+                        _ = liana_clear(session)
+                        for character in code { _ = liana_feed(session, String(character)) }
+                        if let pointer = liana_composition_json(session) {
+                            let data = Data(String(cString: pointer).utf8)
+                            liana_free_string(pointer)
+                            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                               let items = object["candidates"] as? [[String: Any]] {
+                                for item in items.prefix(6) {
+                                    if let text = item["text"] as? String { lmCandidates.append(text) }
+                                }
+                            }
+                        }
+                        if lmCandidates.count >= 12 { break }
+                    }
+                    _ = liana_clear(session)
+                    for text in lmCandidates { add(text, nil) }
+                }
                 // 多读音消歧：94264 = xiang / zhang，同码词按读音分组轮询交错，
                 // 每个可能的读音都进候选第一屏——以前高频单族读音会把另一族挤下候选栏，
                 // 用户完全没有换读音的办法。
@@ -356,17 +381,32 @@ final class MobileEngine {
                 break
             }
         }
-        // 4) 分段组合：优先级低于会话；会话已占满 9 个空位时追加也不会进候选栏。
+        // 4) 分段组合：优先级低于会话；限 8 条——留出位置给「首音节的字」，
+        //    词组里没有想要的字时（libu → 没有李/理/里），先选首字再打下一个音节。
         if merged.count < Self.candidateLimit, !raw.isEmpty {
             if mode == "t9" {
-                for text in composer().candidates(raw, kind: "t9", limit: Self.candidateLimit) { add(text, nil) }
+                for text in composer().candidates(raw, kind: "t9", limit: 8) { add(text, nil) }
             } else if ["pinyin", "flypy", "mspy", "zrm"].contains(mode), !pinyin.isEmpty {
-                for text in composer().candidates(pinyin, kind: "pinyin", limit: Self.candidateLimit) { add(text, nil) }
+                for text in composer().candidates(pinyin, kind: "pinyin", limit: 8) { add(text, nil) }
             }
         }
-        // 5) 兜底：任何合法拼音都要有候选（逐音节取单字）。
-        if merged.isEmpty, !raw.isEmpty, ["pinyin", "t9", "flypy", "mspy", "zrm"].contains(mode) {
-            if let fallback = syllableFallback(pinyin: pinyin, raw: raw) { add(fallback, nil) }
+        // 5) 兜底：任何合法拼音都要有候选（逐音节取单字）；并把首音节的字放进
+        //    候选（libu → 李/理/里…），多音节输入永远可以按字选。
+        if !raw.isEmpty, ["pinyin", "t9", "flypy", "mspy", "zrm"].contains(mode) {
+            if merged.isEmpty, let fallback = syllableFallback(pinyin: pinyin, raw: raw) { add(fallback, nil) }
+            if merged.count < Self.candidateLimit {
+                let firstSyllable: String?
+                if mode == "t9" {
+                    firstSyllable = composer().segments(raw, kind: "t9")?.first?.bestCode
+                } else {
+                    firstSyllable = PinyinSyllables.split(pinyin, extra: syllableTable())?.first
+                }
+                if let first = firstSyllable {
+                    for word in database().exactRankedWithCode(first, kind: "pinyin", limit: 9) {
+                        add(word.word, nil)
+                    }
+                }
+            }
         }
         // 五笔/英文保持原来的前缀补全行为。
         if merged.isEmpty, !raw.isEmpty, mode == "wubi" || (mode == "en" && session == nil) {

@@ -1,0 +1,12 @@
+# 口语补缺包（2026-11-29 用户实测）：真人口语高频但 CC-CEDICT 剪枝漏收的词。
+# 词表里有 脚趾(615)/牛头不对马嘴(60)，但没有 脚趾头/牛唇不对马嘴 这类口语形。
+# 格式：词<TAB>编码（小写字母，不空格）<TAB>词频；digits 由构建管线从 code 派生。
+脚趾头	jiaozhitou	600
+脚指头	jiaozhitou	400
+牛唇不对马嘴	niuchunbuduimazui	120
+走起	zouqi	800
+安排上	anpaishang	600
+硬控	yingkong	700
+班味	banwei	600
+不服来战	bufulazhan	300
+躺赢	tangying	700
