@@ -65,6 +65,12 @@ run translation-wire \
 run colloquial-phrases \
   platforms/ios/Keyboard/ColloquialPhrases.swift \
   platforms/ios/Tests/ColloquialPhrasesTests.swift
+run verification-code \
+  platforms/ios/Keyboard/VerificationCode.swift \
+  platforms/ios/Tests/VerificationCodeTests.swift
+run kaomoji-catalog \
+  platforms/ios/Keyboard/KaomojiCatalog.swift \
+  platforms/ios/Tests/KaomojiCatalogTests.swift
 
 echo
 echo "通过 ${PASSED}，失败 ${FAILED}"

@@ -11,8 +11,18 @@ final class ClipboardPanel: UIView {
     var onSendToMac: (() -> Void)?
     var onReceiveFromMac: (() -> Void)?
     var onClose: (() -> Void)?
+    /// 翻译剪贴板文字：source → 立即回调本地译文；云端润色（开启时）稍后经
+    /// setTranslationResult 增强。VC 侧实现，面板不关心翻译管线。
+    var onTranslate: ((String, @escaping (String?) -> Void) -> Void)?
+    /// 「翻译这段话」按下后的实际动作（创建按钮后回填，避免闭包自引用）。
+    private var onTranslateTap: (() -> Void)?
 
     private let preview = UILabel()
+    private let translationResult = UILabel()
+    private let translationCard: UIView
+    private let translateButton: LianaPressButton
+    private let insertTranslationButton: LianaPressButton
+    private var translatedText: String = ""
 
     init() {
         super.init(frame: .zero)
@@ -39,6 +49,34 @@ final class ClipboardPanel: UIView {
             guard let self, let text = UIPasteboard.general.string, !text.isEmpty else { return }
             self.onInsert?(text)
         }
+        // 多语言 P1：剪贴板文字 → 翻译（本地立即出，云端润色若开启则异步增强）
+        let translateButton = LianaUI.button("翻译这段话", icon: "character.bubble", role: .utility, id: "clip.translate") { [weak self] in
+            self?.onTranslateTap?()
+        }
+        let insertTranslationButton = LianaUI.button("插入译文", icon: "arrow.turn.down.left", role: .primary, id: "clip.insert.translation") { [weak self] in
+            guard let self, !self.translatedText.isEmpty else { return }
+            self.onInsert?(self.translatedText)
+            self.setTranslationResult(nil)
+        }
+        insertTranslationButton.isHidden = true
+        translationResult.numberOfLines = 4
+        translationResult.lineBreakMode = .byTruncatingTail
+        translationResult.font = LianaPalette.font(14)
+        translationResult.textColor = LianaPalette.ink
+        translationCard = LianaUI.card([translationResult], spacing: 4)
+        translationCard.isHidden = true
+        self.translateButton = translateButton
+        self.insertTranslationButton = insertTranslationButton
+        onTranslateTap = { [weak self, weak translateButton] in
+            guard let self, let translateButton else { return }
+            guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+            translateButton.isEnabled = false
+            self.onTranslate?(String(text.prefix(200))) { [weak self, weak translateButton] result in
+                translateButton?.isEnabled = true
+                self?.setTranslationResult(result)
+            }
+        }
+
         let actions = UIStackView(arrangedSubviews: [
             LianaUI.button("发到 Mac", icon: "arrow.up.right", role: .utility, id: "clip.send") { [weak self] in self?.onSendToMac?() },
             LianaUI.button("从 Mac 接收", icon: "arrow.down.left", role: .utility, id: "clip.receive") { [weak self] in self?.onReceiveFromMac?() },
@@ -47,7 +85,18 @@ final class ClipboardPanel: UIView {
         actions.distribution = .fillEqually
         let note = LianaUI.label("跨设备收发走同一局域网；首次先在 App 配对 Mac。", size: 12, muted: true)
 
-        let stack = LianaUI.vertical([previewCard, insert, actions, note], spacing: 10)
+        // 验证码置顶：剪贴板里是一次性验证码时，第一格就是它，一键插入
+        var stackViews: [UIView] = [previewCard]
+        if let code = VerificationCodeExtractor.extract(from: UIPasteboard.general.string ?? "") {
+            let codeButton = LianaUI.button("插入验证码 \(code)", icon: "shield.lefthalf.filled", role: .primary, id: "clip.code") { [weak self] in
+                self?.onInsert?(code)
+            }
+            codeButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
+            stackViews.append(codeButton)
+        }
+        stackViews.append(contentsOf: [insert, translationCard, insertTranslationButton, translateButton, actions, note])
+
+        let stack = LianaUI.vertical(stackViews, spacing: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -79,6 +128,14 @@ final class ClipboardPanel: UIView {
             preview.text = text
             preview.textColor = LianaPalette.ink
         }
+    }
+
+    /// 显示/清除译文结果（云端润色异步回来也走这里）。
+    func setTranslationResult(_ text: String?) {
+        translatedText = text ?? ""
+        translationCard.isHidden = translatedText.isEmpty
+        insertTranslationButton.isHidden = translatedText.isEmpty
+        translationResult.text = translatedText
     }
 
     private func toolbarButton(_ symbol: String, label: String, id: String) -> UIButton {

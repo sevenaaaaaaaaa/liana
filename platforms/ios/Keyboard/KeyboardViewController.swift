@@ -1248,6 +1248,19 @@ class KeyboardViewController: UIInputViewController {
         }
         panel.onSendToMac = { [weak self] in self?.clipboardToMac(pull: false) }
         panel.onReceiveFromMac = { [weak self] in self?.clipboardToMac(pull: true) }
+        panel.onTranslate = { [weak self, weak panel] source, done in
+            guard let self else { return done(nil) }
+            let local = self.localTranslator()?.translate(source)
+            done(local)  // 本地词表立即出结果
+            // 云端润色（开启时）异步增强面板上的译文
+            let config = self.translationConfig
+            let key = self.translationKey
+            guard config.enabled, config.unusableReason(hasKey: !key.isEmpty) == nil else { return }
+            self.cloud.translate(text: source, config: config, apiKey: key, draft: local) { result in
+                guard case .success(let text) = result else { return }
+                panel?.setTranslationResult(text)
+            }
+        }
         panel.onClose = { [weak self] in self?.toggleClipboard() }
     }
 

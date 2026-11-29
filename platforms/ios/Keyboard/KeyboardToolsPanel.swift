@@ -16,6 +16,8 @@ final class KeyboardToolsPanel: UIView {
     private let content = LianaUI.vertical(spacing: 6)
     private let message = LianaUI.label("", size: 12, muted: true)
     private let tabs = LianaUI.segment(["输入", "表情", "同步", "词库"])
+    /// 表情分类浏览的当前分类（KaomojiCatalog 下标）。
+    private var faceCategory = 0
     private let method: MobileInputMethod
 
     var section: Int { tabs.selectedSegmentIndex }
@@ -83,9 +85,38 @@ final class KeyboardToolsPanel: UIView {
             for i in stride(from: 0, to: items.count, by: 3) { content.addArrangedSubview(row(Array(items[i..<min(i+3,items.count)]))) }
         case 1:
             content.spacing = 6
-            let faces = ["(๑•̀ㅂ•́)و✧","(｡･ω･｡)","(≧▽≦)","(つД`)ノ","¯\\_(ツ)_/¯","(╯°□°）╯︵ ┻━┻","(´･_･`)","(づ｡◕‿‿◕｡)づ"]
+            // 分类行：横滚小按钮，选中高亮（KaomojiCatalog 数据表）
+            let categories = KaomojiCatalog.categories
+            let chips = UIStackView(arrangedSubviews: categories.enumerated().map { index, category -> UIButton in
+                let chip = button(category.name, id: "faces.category.\(index)") { [weak self] in
+                    guard let self, self.faceCategory != index else { return }
+                    self.faceCategory = index
+                    self.render()
+                    LianaMotion.reveal(self.content)
+                }
+                chip.isSelected = index == faceCategory
+                chip.titleLabel?.adjustsFontSizeToFitWidth = true
+                return chip
+            })
+            chips.spacing = 4
+            let chipScroll = UIScrollView()
+            chipScroll.showsHorizontalScrollIndicator = false
+            chipScroll.translatesAutoresizingMaskIntoConstraints = false
+            chips.translatesAutoresizingMaskIntoConstraints = false
+            chipScroll.addSubview(chips)
+            NSLayoutConstraint.activate([
+                chips.leadingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.leadingAnchor, constant: 4),
+                chips.trailingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.trailingAnchor, constant: -4),
+                chips.topAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.topAnchor),
+                chips.bottomAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.bottomAnchor),
+                chips.heightAnchor.constraint(equalTo: chipScroll.frameLayoutGuide.heightAnchor),
+            ])
+            chipScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            content.addArrangedSubview(chipScroll)
+
+            let faces = KaomojiCatalog.faces(in: faceCategory)
             for i in stride(from: 0, to: faces.count, by: 2) {
-                let cells = (i..<min(i+2,faces.count)).map { index in button(faces[index], id: "face.\(index)") { [weak self] in self?.onInsert?(faces[index]) } }
+                let cells = (i..<min(i+2,faces.count)).map { index in button(faces[index], id: "face.\(faceCategory).\(index)") { [weak self] in self?.onInsert?(faces[index]) } }
                 content.addArrangedSubview(row(cells))
             }
             content.addArrangedSubview(button("接收 App 中的 GIF", icon: "tray.and.arrow.down", id: "tools.receive") { [weak self] in self?.onReceive?() })
