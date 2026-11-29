@@ -38,9 +38,9 @@
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.35.0</string>
+    <string>0.36.0</string>
     <key>CFBundleVersion</key>
-    <string>37</string>
+    <string>38</string>
     <key>ComponentInputModeDict</key>
     <dict>
         <key>tsInputModeListKey</key>
