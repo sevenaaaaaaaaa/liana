@@ -231,8 +231,9 @@ elif [[ ! -f "$LM_OUT" || "$DICT_SRC" -nt "$LM_OUT" ]]; then
             || echo "    ⚠️ 下载失败，本次不带整句搭配模型"
     fi
     if [[ -f "$GRAM" ]]; then
+        # 10000 字 + 4 字全量（无 band4 阈值）：167MB 档实测 Top-1 72.5%（6000 字 42MB 档反而比无 LM 差）
         cargo run --quiet --release --manifest-path "$ROOT/Cargo.toml" -p xtask -- \
-            lm build "$GRAM" -o "$LM_OUT" --max-len 4 --band4 17.5,99 \
+            lm build "$GRAM" -o "$LM_OUT" --max-len 4 --top-chars 10000 \
             || { rm -f "$LM_OUT"; echo "    ⚠️ 生成整句搭配模型失败，本次不带"; }
     fi
 else
