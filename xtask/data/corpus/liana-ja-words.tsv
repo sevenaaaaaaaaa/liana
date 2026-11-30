@@ -1,3 +1,5 @@
+# pinyin-check: off
+# 日文词级语料：假名<TAB>期望词<TAB>词性。不适用拼音校验。
 ねん	年	NOUN
 がつ	月	NOUN
 しゃ	者	NOUN

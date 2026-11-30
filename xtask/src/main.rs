@@ -1031,6 +1031,7 @@ fn eval_corpus_cmd(args: &[String]) -> Result<(), String> {
     let mut corpus_dir = PathBuf::from("xtask/data/corpus");
     let mut dict_path = "crates/dict/data/base-large.tsv".to_string();
     let mut lm_path: Option<String> = None;
+    let mut no_lm = false;
     let mut filter: Option<String> = None;
     let mut limit: usize = usize::MAX;
     let mut dump_path: Option<String> = None;
@@ -1045,6 +1046,10 @@ fn eval_corpus_cmd(args: &[String]) -> Result<(), String> {
             "--corpus-dir" => corpus_dir = PathBuf::from(args.get(i + 1).ok_or("--corpus-dir 缺值")?),
             "--dict" => dict_path = args.get(i + 1).ok_or("--dict 缺值")?.clone(),
             "--lm" => lm_path = Some(args.get(i + 1).ok_or("--lm 缺值")?.clone()),
+            "--no-lm" => {
+                no_lm = true;
+                step = 1;
+            }
             "--set" => filter = Some(args.get(i + 1).ok_or("--set 缺值")?.clone()),
             "--limit" => limit = args.get(i + 1).ok_or("--limit 缺值")?.parse().map_err(|_| "--limit 需要数字")?,
             "--dump" => dump_path = Some(args.get(i + 1).ok_or("--dump 缺值")?.clone()),
@@ -1136,7 +1141,7 @@ fn eval_corpus_cmd(args: &[String]) -> Result<(), String> {
             attach_lm(&mut dict, &p)?;
             lm_used = p;
         }
-        None => {
+        None if !no_lm => {
             let p = format!(
                 "{}/Library/Application Support/Liana/base.lm",
                 std::env::var("HOME").unwrap_or_default()
@@ -1146,6 +1151,10 @@ fn eval_corpus_cmd(args: &[String]) -> Result<(), String> {
                 lm_used = format!("{p}（生产）");
             }
         }
+        // --no-lm：显式不带搭配模型。没有这个开关就做不出干净的 A/B——
+        // 不给 --lm 时会自动回落到生产位 base.lm，「对照组」其实带着模型，
+        // 测出来的差值全是假的（移动端 LM 分档对比曾因此得出错误结论）。
+        None => {}
     }
     let dict = Arc::new(dict);
     println!(
@@ -1684,8 +1693,9 @@ fn usage() {
          xtask learn-eval [--lm <base.lm>] [--dict <file>]\n      \
              本机学习曲线：同一个词被选 1/2/3 次后，同一按键串的首选是否变成它。\n  \
          xtask eval-corpus [--corpus-dir <dir>] [--set <名字>] [--dict <file>] \\\n      \
-             [--lm <base.lm>] [--limit N] [--dump <out.tsv>]\n      \
+             [--lm <base.lm> | --no-lm] [--limit N] [--dump <out.tsv>]\n      \
              固定语料整句评测：句准确率 / Top-3 / 字准确率（Levenshtein 加权）。\n      \
+             不给 --lm 时自动回落生产位 base.lm；要测「不带搭配模型」必须显式 --no-lm。\n      \
              全拼 ≤64 字母逐句整体解码（整句口径）；更长的句子按「喂 60 字母选首选续打」\n      \
              的分段口径单独统计。每句独立会话，不加载个人数据（对齐水杉评测协议）。"
     );

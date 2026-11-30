@@ -1,0 +1,141 @@
+# 场景模拟评测语料（120 句，8 领域 × 15 句）
+# 格式：类别<TAB>全拼（无声调、ü 写作 v、无音节分隔）<TAB>句子
+# 目的：按真实使用场景检验候选排序——每域含专业名词、常用短语、完整句、同音歧义组合。
+# 用法：cargo run --release -p xtask -- eval-corpus --set liana-scenario --show 5
+# 拼音列由 tools/check_corpus_pinyin.py 从句子反推生成，保证与汉字严格一致。
+
+# 生活（15）
+生活	kuaididaolewoququyixia	快递到了我去取一下
+生活	mingtianjidejiaowuyefei	明天记得交物业费
+生活	bingxianglidecaibuxinxianle	冰箱里的菜不新鲜了
+生活	kongtiaoyaokongqizhaobudaole	空调遥控器找不到了
+生活	xiyijituoshuishengyintebieda	洗衣机脱水声音特别大
+生活	reshuiqihuaileyaobaoxiu	热水器坏了要报修
+生活	mafanbangwobalajidaixiaqu	麻烦帮我把垃圾带下去
+生活	jinwanchishenmewoxiangchihuoguo	今晚吃什么我想吃火锅
+生活	chaoshidejidandazhele	超市的鸡蛋打折了
+生活	shuidianfeizhegeyueyouzhangle	水电费这个月又涨了
+生活	yangtaidehuagaijiaoshuile	阳台的花该浇水了
+生活	louxiazhuangxiutaichaole	楼下装修太吵了
+生活	bangwodingyizhangmingtiandechepiao	帮我订一张明天的车票
+生活	jialiwangluoyouduanle	家里网络又断了
+生活	yaoshiwangdailezaizhuozishang	钥匙忘带了在桌子上
+
+# 工作（15）
+工作	jintiandehuiyijiyaowofaqunli	今天的会议纪要我发群里
+工作	zhegexuqiuxiazhouzaipaiqi	这个需求下周再排期
+工作	mafankanyixiazhegebaobiaodeshuju	麻烦看一下这个报表的数据
+工作	xiangmujinduyanqileliangtian	项目进度延期了两天
+工作	womenyuegeshijianduiqiyixia	我们约个时间对齐一下
+工作	zhegefanganxuyaolaobanpaiban	这个方案需要老板拍板
+工作	daimayijingtijiaoqingbangmangpingshen	代码已经提交请帮忙评审
+工作	mingtianshangwushidiankaihui	明天上午十点开会
+工作	kehufankuidewentiyaojinkuaichuli	客户反馈的问题要尽快处理
+工作	zhezhoudezhoubaowohaimeixie	这周的周报我还没写
+工作	xuqiupingshentongguohoukeyikaifa	需求评审通过后可以开发
+工作	xianshangchuleguzhangzhengzaipaicha	线上出了故障正在排查
+工作	zhegebanbendediedaijihua	这个版本的迭代计划
+工作	bangmangquerenyixiashangxianshijian	帮忙确认一下上线时间
+工作	ceshihuanjingdeshujubudui	测试环境的数据不对
+
+# 购物（15）
+购物	zhegeyouyouhuiquankeyilingma	这个有优惠券可以领吗
+购物	mafanfayixiajingdongkuaididanhao	麻烦发一下京东快递单号
+购物	woyaotuihuotuikuan	我要退货退款
+购物	zhejianyifuyoumeiyoudayihao	这件衣服有没有大一号
+购物	shenmeshihounengfahuo	什么时候能发货
+购物	wuxinghaopingyijinggeile	五星好评已经给了
+购物	wuliuxinxisantianmeigengxinle	物流信息三天没更新了
+购物	gouwuchelidedongxijiangjiale	购物车里的东西降价了
+购物	zhegebaoyouma	这个包邮吗
+购物	bangwochayixiadingdanzhuangtai	帮我查一下订单状态
+购物	pinduoduopintuanhaichayigeren	拼多多拼团还差一个人
+购物	taobaoshuangshiyihuodongkaishile	淘宝双十一活动开始了
+购物	zhiliangbucuozhidehuigou	质量不错值得回购
+购物	kefuyizhimeirenhuifu	客服一直没人回复
+购物	xiadanhouduojiunengdao	下单后多久能到
+
+# 游戏（15）
+游戏	paiweisailianguiwubale	排位赛连跪五把了
+游戏	zhegeyingxiongchuzhuangbudui	这个英雄出装不对
+游戏	dayenengbunenglaizhiyuanyixia	打野能不能来支援一下
+游戏	fubentongguanjianglishishenme	副本通关奖励是什么
+游戏	gonghuizhaorenyiqilaidatuan	公会招人一起来打团
+游戏	wochoukachoudaolexiandingjuese	我抽卡抽到了限定角色
+游戏	wangluoyanchitaigaole	网络延迟太高了
+游戏	zhuangbeiqianghuashibaisanci	装备强化失败三次
+游戏	zhegejinenglengqueshijiantaizhang	这个技能冷却时间太长
+游戏	jingjichangpaimingdiaodaoqianshi	竞技场排名掉到前十
+游戏	duiyouguajijubaole	队友挂机举报了
+游戏	huodongzuihouyitianbiewangle	活动最后一天别忘了
+游戏	chongzhifanlishenmeshihoudao	充值返利什么时候到
+游戏	zhegeshoulingjizhitainanle	这个首领机制太难了
+游戏	shangfencheduiqueyigefuzhu	上分车队缺一个辅助
+
+# 愤怒（15）
+愤怒	qisiwolezhendeshoubuliao	气死我了真的受不了
+愤怒	zhegongnengyuelaiyuenanyong	这功能越来越难用
+愤怒	gengxinyihoumaobinggengduole	更新以后毛病更多了
+愤怒	daodiyoumeiyourennengguan	到底有没有人能管
+愤怒	zhetaiduyetaifuyanle	这态度也太敷衍了
+愤怒	yalidadaokuaibengkuile	压力大到快崩溃了
+愤怒	feihualianpianyidianyongmeiyou	废话连篇一点用没有
+愤怒	jianzhilipudaojiale	简直离谱到家了
+愤怒	wuyulezhendewuyu	无语了真的无语
+愤怒	zhehuowobuganle	这活我不干了
+愤怒	shuolebabaibianhaigai	说了八百遍还改
+愤怒	meirendanghuishishiba	没人当回事是吧
+愤怒	taibufuzerenle	太不负责任了
+愤怒	chuwentihaibuchengren	出问题还不承认
+愤怒	fansilebiezaizhaowo	烦死了别再找我
+
+# 谈情说爱（15）
+谈情说爱	woxiangnile	我想你了
+谈情说爱	nijiushiwodequanshijie	你就是我的全世界
+谈情说爱	yuehuishijiandingzaizhoutian	约会时间定在周天
+谈情说爱	womenhainenghuidaocongqianma	我们还能回到从前吗
+谈情说爱	woyuanyihenifuhe	我愿意和你复合
+谈情说爱	jintianwoxiangnibiaobai	今天我向你表白
+谈情说爱	jinianrikuailebaobei	纪念日快乐宝贝
+谈情说爱	xiangheniyizhizaiyiqi	想和你一直在一起
+谈情说爱	nishiwoshengminglizuizhongyaoderen	你是我生命里最重要的人
+谈情说爱	niyijuhuawojiugandongle	你一句话我就感动了
+谈情说爱	woxiangshouhuniyisheng	我想守护你一生
+谈情说爱	xinliquanshini	心里全是你
+谈情说爱	yujiannishizuidadexingyun	遇见你是最大的幸运
+谈情说爱	qingrenjiekuailewodeai	情人节快乐我的爱
+谈情说爱	yishengyishizaiyiqi	一生一世在一起
+
+# 汇报（15）
+汇报	jinduwanchengbaifenzhibashi	进度完成百分之八十
+汇报	xiangmuyanqiyizhoushangxian	项目延期一周上线
+汇报	benzhouyiwanchengquanbushangxian	本周已完成全部上线
+汇报	shujuzengzhanglebaifenzhiershi	数据增长了百分之二十
+汇报	zhuanhualvtishengsangedian	转化率提升三个点
+汇报	rihuoyueyonghudadaoshiwan	日活跃用户达到十万
+汇报	toufangxiaoguobucuojixujialiang	投放效果不错继续加量
+汇报	xuqiupingshenyijingtongguo	需求评审已经通过
+汇报	banbenfabuwanchengwuyichang	版本发布完成无异常
+汇报	yonghufankuizhengtizhengmian	用户反馈整体正面
+汇报	xitongwendingxingceshitongguo	系统稳定性测试通过
+汇报	gongnengdiedaiquanbuwanbi	功能迭代全部完毕
+汇报	rihuotuposhiwandaguan	日活突破十万大关
+汇报	yonghuliucunchixutisheng	用户留存持续提升
+汇报	huodongzhuanhualvdadaoyuqi	活动转化率达到预期
+
+# 互联网（15）
+互联网	abceshijieguochulaile	ab测试结果出来了
+互联网	zhuanhualvtishengleershi	转化率提升了二十
+互联网	rihuotuposhiwan	日活突破十万
+互联网	gmvhuanbizengzhangsanshi	gmv环比增长三十
+互联网	yonghuhuaxiangdabiaoqian	用户画像打标签
+互联网	siyuliuliangyunyingfangan	私域流量运营方案
+互联网	roidadaoyuqi	roi达到预期
+互联网	chanpinxuqiuwendang	产品需求文档
+互联网	shichangfenxibaogao	市场分析报告
+互联网	zengzhangcelvehuiyi	增长策略会议
+互联网	jingpinfenxiwancheng	竞品分析完成
+互联网	loudoufenxibaogao	漏斗分析报告
+互联网	yonghufankuidiedai	用户反馈迭代
+互联网	neirongyunyingcelve	内容运营策略
+互联网	shujuqudongchanpinyouhua	数据驱动产品优化

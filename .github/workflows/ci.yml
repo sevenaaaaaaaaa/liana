@@ -32,6 +32,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # 语料的第二列是评测输入、第三列是期望输出，两者不一致就等于拿错数据打分：
+      # 期望结果根本不可达，准确率被无声压低。liana-seed 曾因此有 96/120 行失真
+      # （音节缺失、非法拼音、CamelCase），修好后 seed 66.7%→69.2%、voice 67.0%→80.0%。
+      - name: 语料格式闸门（拼音必须与句子一致）
+        run: |
+          python3 -m pip install --quiet pypinyin
+          python3 tools/check_corpus_pinyin.py --strict xtask/data/corpus/*.tsv
       - name: cargo test
         run: cargo test --workspace
       - name: 整句准确率闸门

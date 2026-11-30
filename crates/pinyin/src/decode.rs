@@ -1837,6 +1837,33 @@ mod tests {
     }
 
     #[test]
+    fn common_word_beats_more_frequent_char_assembly() {
+        // 排序硬规则：常用词必须排在「单字拼出来的无意义组合」前面，
+        // 即使那些单字各自的词频都比这个词高出一两个数量级。
+        // 逐字拼装拿到的是 ln(是)+ln(在)，天然高于 ln(实在)，
+        // 靠 SINGLE_CHAR_ASSEMBLY_PENALTY 与按词数扣回 ln Z 才压得住。
+        let mut dict = Dictionary::new();
+        dict.insert("shi'zai", "实在", 8_000);
+        dict.insert("shi", "是", 900_000);
+        dict.insert("zai", "在", 700_000);
+        let d = PinyinDecoder::new(Arc::new(dict), Layout::Full);
+        let c = d.candidates("shizai");
+        assert_eq!(c[0].text, "实在", "{c:?}");
+
+        // 四音节同理：整词必须压过「两词拼装」与「逐字拼装」
+        let mut d4 = Dictionary::new();
+        d4.insert("yue'yong'yue'hao", "越用越好", 6_000);
+        d4.insert("yue'yong", "越用", 900);
+        d4.insert("yue'hao", "越好", 800);
+        d4.insert("yue", "月", 300_000);
+        d4.insert("yong", "用", 400_000);
+        d4.insert("hao", "好", 500_000);
+        let d = PinyinDecoder::new(Arc::new(d4), Layout::Full);
+        let c = d.candidates("yueyongyuehao");
+        assert_eq!(c[0].text, "越用越好", "{c:?}");
+    }
+
+    #[test]
     fn exact_reading_is_marked_redundant() {
         let d = PinyinDecoder::new(dict(), Layout::Full);
         let c = d.candidates("nihao");

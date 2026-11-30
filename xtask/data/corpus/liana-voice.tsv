@@ -11,19 +11,19 @@
 聊天日常	bangwobakuaidifangdaomenkou	帮我把快递放到门口
 聊天日常	tianqiyubaoshuomingtianyouyu	天气预报说明天有雨
 聊天日常	nishangcituijiandedianying	你上次推荐的电影
-聊天日常	zhegezhouchenwomenqipashan	这个周末我们去爬山
-聊天日常	gangcaixinhaobutaibuzhidao	刚才信号不太好不知道
+聊天日常	zhegezhoumowomenqupashan	这个周末我们去爬山
+聊天日常	gangcaixinhaobutaihaobuzhidao	刚才信号不太好不知道
 聊天日常	mingtianzaoshangbadiankaihui	明天早上八点开会
 聊天日常	woshuobudongnideyisi	我说不懂你的意思
-聊天日常	zhejiuduishile	这就对了
+聊天日常	zhejiuduile	这就对了
 聊天日常	niyoukongwomensonghua	你有空我们送花
 聊天日常	biewanlekuaiqichuangba	别玩了快起床吧
 聊天日常	nishuodenajiacantingwodaole	你说的那家餐厅我到了
 聊天日常	wanleyitianleile	玩了一天累了
-聊天日常	zhegewentiwodehaohaoxiangxiang	这个问题我得好好的想一想
+聊天日常	zhegewentiwodehaohaodexiangyixiang	这个问题我得好好的想一想
 聊天日常	niyaojiuzijiguanzijiba	你要久自己管自己吧
 聊天日常	woyueleyourenhecha	我约了有人喝茶
-聊天日常	zhejiannshipianyi	这件是便宜
+聊天日常	zhejianshipianyi	这件是便宜
 
 # 情绪表达（15）
 情绪表达	taihaolewogaoxingjile	太好了我高兴极了
@@ -31,11 +31,11 @@
 情绪表达	wofeichangshiwang	我非常失望
 情绪表达	nihaotaoyan	你好讨厌
 情绪表达	wobushengqile	我不生气了
-情绪表达	wobuxiangqule	我不想去去了
-情绪表达	buzhidaogaizenmeban	不知道该怎么去办
+情绪表达	wobuxiangququle	我不想去去了
+情绪表达	buzhidaogaizenmequban	不知道该怎么去办
 情绪表达	zhetiaolubuhaopao	这条路不好跑
 情绪表达	nihaobang	你好棒
-情绪表达	taihaowanyile	太好玩了
+情绪表达	taihaowanle	太好玩了
 情绪表达	shizaitaihaole	实在太好了
 情绪表达	wolaile	我来了
 情绪表达	biezhaoji	别着急
@@ -44,7 +44,7 @@
 
 # 指令请求（15）
 指令请求	bangwoqukuaidi	帮我去快递
-指令请求	qingzaishoujishangjibiezhege	请在我手机上记别这个
+指令请求	qingzaiwoshoujishangjibiezhege	请在我手机上记别这个
 指令请求	bangwomaidongxi	帮我买东西
 指令请求	bangwomaicai	帮我买菜
 指令请求	suiwoban	随我办
@@ -53,23 +53,23 @@
 指令请求	bidengwo	比等我
 指令请求	bangwodaiban	帮我带班
 指令请求	bangwomaishuiguo	帮我买水果
-指令请求	qingjibiezhegeshi	请记住这个事
+指令请求	qingjizhuzhegeshi	请记住这个事
 指令请求	bangwodaishui	帮我带水
 指令请求	bangwoququ	帮我去去
 指令请求	bangwofankuai	帮我反快
 指令请求	suibian	随便
 
 # 家庭生活（15）
-家庭生活	haizizaishujiiaozuoye	孩子在家叫作业
-家庭生活	jinwanshangyoukongyiqikanqiu	今晚有空一起看球
+家庭生活	haizizaijiajiaozuoye	孩子在家叫作业
+家庭生活	jinwanyoukongyiqikanqiu	今晚有空一起看球
 家庭生活	mamajintianzuolehaoduocai	妈妈今天做了好多菜
-家庭生活	woshoujibujianlebangwodadian	我手机不见了帮我打电话
+家庭生活	woshoujibujianlebangwodadianhua	我手机不见了帮我打电话
 家庭生活	haochijile	好吃极了
 家庭生活	wanshangyaoxiayule	晚上要下雨了
 家庭生活	nidekuaididaole	你的快递到了
 家庭生活	haiziyijingdaole	孩子已经到了
 家庭生活	mingtianzaoshangqichuang	明天早上起床
-家庭生活	wozaoshangqipaolebuti	我早上跑了不提
+家庭生活	wozaoshangpaolebuti	我早上跑了不提
 家庭生活	jinwanchifanle	今晚吃饭了
 家庭生活	babahuijiale	爸爸回家了
 家庭生活	wanshangchishenme	晚上吃什么
@@ -88,16 +88,16 @@
 成语俗语	zhishangtanbing	纸上谈兵
 成语俗语	huashetianzu	画蛇添足
 成语俗语	yiqihecheng	一气呵成
-成语俗语	dixuechuanShi	滴水穿石
+成语俗语	dishuichuanshi	滴水穿石
 成语俗语	yijianzhongqing	一见钟情
-成语俗语	sishuijinian	似水流年
+成语俗语	sishuiliunian	似水流年
 成语俗语	xueshangjiashuang	雪上加霜
 
 # 工作会议（10）
 工作会议	jintiankaihuiyinweichidao	今天开会因为迟到
-工作会议	niyoukongjiujiawo	你有空就叫我
+工作会议	niyoukongjiujiaowo	你有空就叫我
 工作会议	zhegeshijianbuhao	这个时间不好
-工作会议	bangwoyuchutongwushijian	帮我预出同事时间
+工作会议	bangwoyuchutongshishijian	帮我预出同事时间
 工作会议	wozaokaihuile	我早开会了
 工作会议	jintianjiabandaojiudian	今天加班到九点
 工作会议	kaiwanhuiyaoxianfafangan	开完会要先发方案
@@ -109,7 +109,7 @@
 多音字歧义	changzhoudefeijichang	常州的飞机场
 多音字歧义	chongqingdeluomian	重庆的罗面
 多音字歧义	chongxinkaishibudui	重新开始不对
-多音字歧义	dequeshihaode	的确是好的
+多音字歧义	diqueshihaode	的确是好的
 多音字歧义	hangzhoudefengjing	杭州的风景
 多音字歧义	woxingwobugan	我行我不敢
 多音字歧义	yinhangmenkou	银行门口

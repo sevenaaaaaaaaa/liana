@@ -106,7 +106,7 @@ cargo run --release -p xtask -- accuracy --hard --cases xtask/data/accuracy-voca
 
 常用简拼先验（`crates/pinyin/data/jianpin.tsv`，本项目维护）不在词库里，由解码器内置。
 
-## `base.lm`（整句搭配模型，不入库，构建时生成）
+## `base.lm`（整句搭配模型，构建时生成；仓库另签入一份 42MB 兜底档）
 
 由 [万象 RIME-LMDG](https://github.com/amzxyz/RIME-LMDG) 的语法模型 `wanxiang-lts-zh-hans.gram`
 （作者 amzxyz，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）抽取常用字的 2～4 字搭配并重新编码（LMC2 格式），
@@ -114,15 +114,47 @@ cargo run --release -p xtask -- accuracy --hard --cases xtask/data/accuracy-voca
 
 ```bash
 curl -fL -o /tmp/wanxiang-lts-zh-hans.gram https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram
-cargo run --release -p xtask -- lm build /tmp/wanxiang-lts-zh-hans.gram -o base.lm --max-len 4 --band4 17.5,99
-cargo run --release -p xtask -- accuracy --hard --cases xtask/data/accuracy-sentences.tsv --lm base.lm
+cargo run --release -p xtask -- lm build /tmp/wanxiang-lts-zh-hans.gram -o base.lm --max-len 4 --top-chars 10000
+cargo run --release -p xtask -- eval-corpus --set liana-seed --lm base.lm
 ```
 
-macOS `build.sh` 会自动完成以上步骤（原始模型缓存在 `~/Library/Caches/Liana-build`）。
+macOS 与 Linux 的 `build.sh` 会自动完成以上步骤（原始模型缓存在 `~/Library/Caches/Liana-build`
+与 `${XDG_CACHE_HOME:-~/.cache}/Liana-build`，可用 `LIANA_LM_CACHE` 覆盖；`LIANA_NO_LM=1` 跳过）。
+参数写在脚本的 `LM_ARGS` 里，同时落一份 `$LM_OUT.params` 戳——**改了参数必须重建**，
+否则旧 `.lm` 会因为「文件存在且比词典新」被一直沿用（10000 字全量档升级后本机仍停在
+6000 字旧档就是这么来的）。拿不到 `.gram` 时（CI）退回仓库签入的 42MB 档。
+
+### 分档实测（2026-12-01，桌面词典 23.2 万条，语料已修）
+
+| 搭配模型 | 文件 | seed Top-1/3 | voice Top-1/3 | scenario Top-1/3 |
+|---|---|---|---|---|
+| 不带 | — | 55.8% / 66.7% | 74.0% / 82.0% | 57.5% / 68.3% |
+| iOS 剪枝档 | 17 MB | 64.2% / 76.7% | 77.0% / 84.0% | 65.0% / 82.5% |
+| 6000 字 + band4（仓库兜底档） | 42 MB | 69.2% / 79.2% | 80.0% / 86.0% | 72.5% / 82.5% |
+| **10000 字 + 4 字全量（桌面现行）** | **173 MB** | **75.0% / 82.5%** | **80.0% / 87.0%** | **75.0% / 84.2%** |
+
+移动端（`mobile-core` 13.4 万词词典）同一规律、同一单调性：
+不带 51.7/60.8 → 5.3MB 剪枝 56.7/71.7 → 17MB 60.0/70.0 → 全量 71.7/80.8（seed）。
+键盘扩展内存预算装不下全量档，所以移动端停在 17MB。
+
+> ⚠️ **测这类对比必须显式 `--no-lm`。** `eval-corpus` 不给 `--lm` 时会自动回落到生产位
+> `~/Library/Application Support/Liana/base.lm`，「对照组」其实带着模型。本次就因此一度得出
+> 「42MB 档与不带模型同分、应当删除」的错误结论（对照组实测 69.2% 其实是那个自动加载的
+> 41MB 生产档，真正的无模型是 55.8%），并据此删掉了签入文件——已从 git 恢复。
+> 结论修正为：42MB 兜底档值 +13.4 个点，全量档再 +5.8 个点，两者都要留。
+
+搭配模型的覆盖空洞仍会**局部**排错，值得记下来：octagram 的空洞不与真实频率对齐——
+`超市`(11.2)、`超市里`(15.6)、`到超市`(13.8) 都在，`超市的` 偏偏没有；`潮湿` 本身没有，
+`潮湿的` 却有 15.9（42MB 与 173MB 档都如此）。`junction` 对缺失片段记 0 分，于是词频 7368 的
+「超市」被词频 1501 的「潮湿」靠一次侥幸留存反超（ln 差 1.59 vs 加分 2.77），
+`chaoshidejidandazhele` 出「潮湿的鸡蛋」。试过两种在打分侧打补丁的做法都不划算：
+给搭配加分封顶会连带削掉真正有用的强搭配（seed 69.2→65.0）；缺失时回退到词自身搭配分
+是噪声级（scenario +0.8 / seed −0.8）。**有效解法是把模型建全**——条目从 1100 万涨到
+5160 万后，空洞被真实搭配填上，整体 +5.8 个点。
 
 ### iOS 移动端剪枝版（随包分发）
 
-iOS 键盘扩展的内存预算装不下 42 MB 模型，因此另存一份 5.3 MB 剪枝版：
+iOS 键盘扩展的内存预算装不下桌面那份 ~170 MB 模型，因此另存一份 5.3 MB 剪枝版：
 保留全部 2 字交界片段，并按分数截取 80 万条 3 字、20 万条 4 字片段（共 1,072,121 条）。
 
 ```bash
@@ -135,6 +167,9 @@ cargo run --release -p xtask -- lm prune platforms/macos/build/base.lm \
 `platforms/ios/Vendor/LM/ATTRIBUTION.md`。
 
 ### 剪枝规模与整句首选率（147 句，mobile-core 词库）
+
+> 历史测量，口径与上表不同（147 句旧语料 + mobile-core 词库，非现行 `xtask/data/corpus/`），
+> 仅用于比较剪枝规模之间的相对关系；表里的「桌面全量 42 MB」是旧的 band4 截断档。
 
 | 模型 | 文件 | 进程 RSS 增量 | 首选 | 前 k |
 |---|---|---|---|---|

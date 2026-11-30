@@ -62,8 +62,10 @@ android {
 dependencies {
 }
 
-// 整句搭配模型：从仓库内共享的 base.lm 复制进 assets，随 APK 分发。
-// 没有它整句不看上下文，实测整句 Top-1 从 64.2% 掉到 47.5%。
+// 整句搭配模型：从仓库内共享的 base.lm（42MB / 6000 字 band4 档）复制进 assets，随 APK 分发。
+// 修好语料后的实测（桌面词典，整句 Top-1/Top-3）：不带模型 55.8/66.7 → 本档 69.2/79.2
+// → 10000 字 4 字全量的 ~170MB 档 75.0/82.5。模型越大越准且单调，但全量档 APK 装不下，
+// 需要时改首启下载。放置该文件即自动打包，缺失则 onlyIf 跳过（不带模型也能用）。
 val sharedModel = rootProject.file("../../crates/dict/data/lm/base.lm")
 tasks.register<Copy>("copySharedModel") {
     onlyIf { sharedModel.exists() }

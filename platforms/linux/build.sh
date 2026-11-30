@@ -32,18 +32,40 @@ else
     echo "词典已是最新，跳过"
 fi
 
-# 整句搭配模型：仓库里带一份跨平台共享的 base.lm（由 macOS 构建生成后签入）。
-# 没有它整句不看上下文，实测整句 Top-1 从 64.2% 掉到 47.5%——这是各端准确率差的主因。
+# 整句搭配模型：桌面端装得下全量档，优先与 macOS 同一套参数从万象 LMDG（CC BY 4.0）本地抽取；
+# 拿不到 .gram（如 CI）时退回仓库签入的 42MB 共享档。修好语料后的实测（桌面词典，整句 Top-1/Top-3）：
+# 不带模型 55.8/66.7 → 42MB 档 69.2/79.2 → 全量档 75.0/82.5。LIANA_NO_LM=1 跳过。
 LM_OUT="$HERE/build/base.lm"
+LM_CACHE="${LIANA_LM_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/Liana-build}"
+GRAM="$LM_CACHE/wanxiang-lts-zh-hans.gram"
+GRAM_URL="https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram"
+LM_ARGS="--max-len 4 --top-chars 10000"
+LM_STAMP="$LM_OUT.params"
+if [[ "${LIANA_NO_LM:-0}" == "1" ]]; then
+    echo "    跳过整句搭配模型（LIANA_NO_LM=1）"
+elif [[ -f "$LM_OUT" && "$(cat "$LM_STAMP" 2>/dev/null)" == "$LM_ARGS" && ! "$DICT_SRC" -nt "$LM_OUT" ]]; then
+    echo "    搭配模型已是最新（$LM_ARGS），跳过"
+else
+    mkdir -p "$LM_CACHE" "$HERE/build"
+    if [[ ! -f "$GRAM" ]]; then
+        echo "    下载语法模型（约 400MB，只需一次）→ $GRAM"
+        curl -fL --retry 3 -o "$GRAM.part" "$GRAM_URL" && mv "$GRAM.part" "$GRAM" \
+            || echo "    ⚠️ 下载失败，退回仓库内共享搭配模型"
+    fi
+    if [[ -f "$GRAM" ]]; then
+        cargo run --quiet --release --manifest-path "$ROOT/Cargo.toml" -p xtask -- \
+            lm build "$GRAM" -o "$LM_OUT" $LM_ARGS \
+            && { echo "$LM_ARGS" > "$LM_STAMP"; echo "    搭配模型就位：$(du -h "$LM_OUT" | cut -f1)"; } \
+            || { rm -f "$LM_OUT" "$LM_STAMP"; echo "    ⚠️ 生成整句搭配模型失败"; }
+    fi
+fi
 LM_SRC="$ROOT/crates/dict/data/lm/base.lm"
-if [[ -f "$LM_SRC" ]] && { [[ ! -f "$LM_OUT" ]] || [[ "$LM_SRC" -nt "$LM_OUT" ]]; }; then
+if [[ ! -f "$LM_OUT" && -f "$LM_SRC" ]]; then
     mkdir -p "$HERE/build"
     cp "$LM_SRC" "$LM_OUT"
-    echo "    搭配模型就位：$(du -h "$LM_OUT" | cut -f1)"
-elif [[ -f "$LM_OUT" ]]; then
-    echo "    搭配模型已是最新，跳过"
-else
-    echo "    ⚠️ 缺少 crates/dict/data/lm/base.lm，本次不带整句搭配模型"
+    echo "    使用仓库内共享搭配模型（$(du -h "$LM_OUT" | cut -f1)）"
+elif [[ ! -f "$LM_OUT" ]]; then
+    echo "    ⚠️ 本次不带整句搭配模型（整句仍按词频解码，同音消歧变弱）"
 fi
 
 # 局域网对端 CLI：Ctrl+Alt+V 拉 Mac 剪贴板靠它（协议是 TLS-PSK，Python 说不了）

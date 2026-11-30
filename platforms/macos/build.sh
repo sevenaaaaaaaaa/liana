@@ -221,9 +221,13 @@ LM_OUT="$HERE/build/base.lm"
 LM_CACHE="${LIANA_LM_CACHE:-$HOME/Library/Caches/Liana-build}"
 GRAM="$LM_CACHE/wanxiang-lts-zh-hans.gram"
 GRAM_URL="https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram"
+# 抽取参数即模型身份：改了参数必须重建，否则旧的 .lm 会因为「文件存在且比词典新」被一直沿用
+# （10000 字全量档升级后，本机安装位仍停在 6000 字 42MB 旧档就是这么来的）。
+LM_ARGS="--max-len 4 --top-chars 10000"
+LM_STAMP="$LM_OUT.params"
 if [[ "${LIANA_NO_LM:-0}" == "1" ]]; then
     echo "    跳过整句搭配模型（LIANA_NO_LM=1）"
-elif [[ ! -f "$LM_OUT" || "$DICT_SRC" -nt "$LM_OUT" ]]; then
+elif [[ ! -f "$LM_OUT" || "$DICT_SRC" -nt "$LM_OUT" || "$(cat "$LM_STAMP" 2>/dev/null)" != "$LM_ARGS" ]]; then
     if [[ ! -f "$GRAM" ]]; then
         echo "    下载语法模型（约 400MB，只需一次）→ $GRAM"
         mkdir -p "$LM_CACHE"
@@ -231,16 +235,20 @@ elif [[ ! -f "$LM_OUT" || "$DICT_SRC" -nt "$LM_OUT" ]]; then
             || echo "    ⚠️ 下载失败，本次不带整句搭配模型"
     fi
     if [[ -f "$GRAM" ]]; then
-        # 10000 字 + 4 字全量（无 band4 阈值）：167MB 档实测 Top-1 72.5%（6000 字 42MB 档反而比无 LM 差）
+        # 10000 字 + 4 字全量（无 band4 阈值）。修好语料后的实测（桌面词典，整句 Top-1/Top-3）：
+        #   不带模型 55.8/66.7 · iOS 17MB 档 64.2/76.7 · 仓库签入 42MB 档 69.2/79.2 · 本档 75.0/82.5
+        # 模型越大越准且单调，桌面端装得下就用全量档。
         cargo run --quiet --release --manifest-path "$ROOT/Cargo.toml" -p xtask -- \
-            lm build "$GRAM" -o "$LM_OUT" --max-len 4 --top-chars 10000 \
-            || { rm -f "$LM_OUT"; echo "    ⚠️ 生成整句搭配模型失败，本次不带"; }
+            lm build "$GRAM" -o "$LM_OUT" $LM_ARGS \
+            && echo "$LM_ARGS" > "$LM_STAMP" \
+            || { rm -f "$LM_OUT" "$LM_STAMP"; echo "    ⚠️ 生成整句搭配模型失败，本次不带"; }
     fi
 else
-    echo "    整句搭配模型已是最新，跳过"
+    echo "    整句搭配模型已是最新（$LM_ARGS），跳过"
 fi
-# CI 没有 400MB 语法模型缓存、也未必能下载成功：退到仓库里签入的共享模型，
-# 保证 dist.sh 打出来的 DMG 一定带搭配模型（没它整句 Top-1 从 64.2% 掉到 47.5%）。
+# CI 没有 400MB 语法模型缓存、也未必能下载成功：退到仓库里签入的 42MB 共享档。
+# 它比不带模型高 13.4 个点（seed 整句 Top-1 55.8% → 69.2%），比全量档低 5.8 个点，
+# 是「拿不到 .gram」时能给出的最好结果——不要因为构建失败就干脆不带模型。
 if [[ ! -f "$LM_OUT" && -f "$ROOT/crates/dict/data/lm/base.lm" ]]; then
     cp "$ROOT/crates/dict/data/lm/base.lm" "$LM_OUT"
     echo "    使用仓库内共享搭配模型（$(du -h "$LM_OUT" | cut -f1)）"

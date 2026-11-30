@@ -1,4 +1,5 @@
 # 混输语料（M2）：中文拼音 15 + 日文罗马字 15 + 英文 15 + 混排 5
+# pinyin-check: off
 # 格式：lang <TAB> 输入（空格分段；中文段是连续拼音，不按词切）<TAB> 期望
 zh	nihaoma	你好吗
 zh	woxihuanxuexi	我喜欢学习
