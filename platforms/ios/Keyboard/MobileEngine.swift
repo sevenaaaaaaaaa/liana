@@ -285,7 +285,10 @@ final class MobileEngine {
         var preedit = raw
         var sessionChoices: [(text: String, core: Int?)] = []
         var t9ReadingHints: String?
-        if let session, let pointer = liana_composition_json(session) {
+        // t9 的 Rust 会话只是 LM 查询的临时工（下面 T9 分支手动喂码、用完即清），
+        // 输入权威始终是本地 raw（数字串）。不能让空会话返回的 raw="" 覆盖它——
+        // 0.37.0 给 t9 建会话后，每次刷新都把刚按的数字清掉，候选栏全空。
+        if mode != "t9", let session, let pointer = liana_composition_json(session) {
             let data = Data(String(cString: pointer).utf8)
             liana_free_string(pointer)
             if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {

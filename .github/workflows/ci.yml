@@ -72,6 +72,9 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      # t9-refresh-raw 要真编内核静态库：T9 候选全空的回归只有 FFI 全链路能抓到
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: bash scripts/test-logic.sh
 
   # 桌面端真的能编出来（Liquid Glass API 需要 macOS 26 SDK）

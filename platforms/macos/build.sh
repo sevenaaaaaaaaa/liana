@@ -244,7 +244,9 @@ elif [[ ! -f "$LM_OUT" || "$DICT_SRC" -nt "$LM_OUT" || "$(cat "$LM_STAMP" 2>/dev
             || { rm -f "$LM_OUT" "$LM_STAMP"; echo "    ⚠️ 生成整句搭配模型失败，本次不带"; }
     fi
 else
-    echo "    整句搭配模型已是最新（$LM_ARGS），跳过"
+    # 注意：$LM_ARGS 后必须跟 ASCII 字符——bash 在 UTF-8 locale 下会把紧跟的
+    # 全角括号「）」并进变量名（LM_ARGS）），set -u 直接报 unbound，发版曾死在这。
+    echo "    整句搭配模型已是最新（参数 $LM_ARGS ），跳过"
 fi
 # CI 没有 400MB 语法模型缓存、也未必能下载成功：退到仓库里签入的 42MB 共享档。
 # 它比不带模型高 13.4 个点（seed 整句 Top-1 55.8% → 69.2%），比全量档低 5.8 个点，

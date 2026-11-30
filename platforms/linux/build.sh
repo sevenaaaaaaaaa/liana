@@ -44,7 +44,9 @@ LM_STAMP="$LM_OUT.params"
 if [[ "${LIANA_NO_LM:-0}" == "1" ]]; then
     echo "    跳过整句搭配模型（LIANA_NO_LM=1）"
 elif [[ -f "$LM_OUT" && "$(cat "$LM_STAMP" 2>/dev/null)" == "$LM_ARGS" && ! "$DICT_SRC" -nt "$LM_OUT" ]]; then
-    echo "    搭配模型已是最新（$LM_ARGS），跳过"
+    # $LM_ARGS 后必须跟 ASCII 字符：bash 在 UTF-8 locale 下会把紧跟的全角括号
+    # 「）」并进变量名（LM_ARGS）），set -u 直接报 unbound——发版曾死在这条 echo 上。
+    echo "    搭配模型已是最新（参数 $LM_ARGS ），跳过"
 else
     mkdir -p "$LM_CACHE" "$HERE/build"
     if [[ ! -f "$GRAM" ]]; then

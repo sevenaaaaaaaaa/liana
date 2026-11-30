@@ -4,6 +4,10 @@ import AppIntents
 /// 快捷指令入口：自动化「收到验证码短信/邮件时」触发，
 /// Shortcuts 提取到验证码文本后调此 Intent 存入共享存储。
 /// 键盘扩展检测到有效验证码后浮出芯片，一键插入。
+///
+/// AppIntents 全套 API 都是 iOS 16+，宿主部署目标是 15.0——必须标注可用性才能编译；
+/// 系统只在 16+ 上注册发现它，iOS 15 上宿主功能不受影响（键盘芯片走剪贴板授权通道）。
+@available(iOS 16.0, *)
 struct SaveVerificationCodeIntent: AppIntent {
     static let title: LocalizedStringResource = "保存验证码到松萝键盘"
     static let description = IntentDescription(

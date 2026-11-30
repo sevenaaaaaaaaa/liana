@@ -79,6 +79,41 @@ run vault-core \
   platforms/ios/Tests/VaultCoreTests.swift
 
 echo
+echo "==> iOS T9 刷新周期（真实 FFI 会话 + 词库）"
+# 0.37.0 给 t9 建了 pinyin 会话后，refresh() 曾用空会话的 raw="" 覆盖数字输入，
+# 候选栏全空（全键盘正常）。这个 bug 只有「会话存在」才复现，所以必须真编内核：
+# 类型检查和普通单测都发现不了它，只有 FFI 全链路能红。
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "✗ t9-refresh-raw 环境缺 cargo"; FAILED=$((FAILED+1))
+elif ! cargo build --release -p liana-ffi -q 2>"$OUT/t9-cargo.log"; then
+  echo "✗ t9-refresh-raw 内核静态库构建失败"; sed 's/^/    /' "$OUT/t9-cargo.log" | head -10; FAILED=$((FAILED+1))
+elif ! cargo run --release -q -p xtask -- dict build crates/dict/data/base.tsv -o "$OUT/base.ifd" 2>>"$OUT/t9-cargo.log"; then
+  echo "✗ t9-refresh-raw 生成 base.ifd 失败"; sed 's/^/    /' "$OUT/t9-cargo.log" | tail -5; FAILED=$((FAILED+1))
+else
+  T9_BIN="$OUT/t9-refresh-raw"
+  swiftc platforms/ios/Tests/MobileWordStub.swift \
+    platforms/ios/Tests/T9RefreshRawTests.swift \
+    platforms/ios/Keyboard/MobileEngine.swift \
+    platforms/ios/Keyboard/MobileLexicon.swift \
+    platforms/ios/Keyboard/MobilePhraseComposer.swift \
+    platforms/ios/Keyboard/T9Disambiguator.swift \
+    platforms/ios/Keyboard/GlideDecoder.swift \
+    platforms/ios/Keyboard/HandwritingRecognizer.swift \
+    platforms/ios/Keyboard/CandidateNoiseFilter.swift \
+    platforms/ios/Keyboard/PinyinSyllables.swift \
+    -import-objc-header platforms/ios/Keyboard/bridge.h \
+    -Xcc -I"$ROOT/crates/ffi/include" \
+    -o "$T9_BIN" "$ROOT/target/release/libliana_ffi.a" -lsqlite3 2>"$OUT/t9-refresh-raw.log"
+  if [[ ! -x "$T9_BIN" ]]; then
+    echo "✗ t9-refresh-raw 编译失败"; sed 's/^/    /' "$OUT/t9-refresh-raw.log" | head -20; FAILED=$((FAILED+1))
+  elif LIANA_BASE_IFD="$OUT/base.ifd" LIANA_REPO_ROOT="$ROOT" "$T9_BIN" >"$OUT/t9-refresh-raw.out" 2>&1; then
+    echo "✓ t9-refresh-raw"; head -1 "$OUT/t9-refresh-raw.out"; PASSED=$((PASSED+1))
+  else
+    echo "✗ t9-refresh-raw 断言失败"; sed 's/^/    /' "$OUT/t9-refresh-raw.out" | head -12; FAILED=$((FAILED+1))
+  fi
+fi
+
+echo
 echo "通过 ${PASSED}，失败 ${FAILED}"
 [[ $FAILED -eq 0 ]] || { echo "RESULT: swift logic tests failed"; exit 1; }
 echo "RESULT: swift logic tests passed"
