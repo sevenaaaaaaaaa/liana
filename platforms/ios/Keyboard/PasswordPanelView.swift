@@ -12,8 +12,9 @@ final class PasswordPanelView: UIView {
     private(set) var grant: VaultGrant?
     private let searchField = UITextField()
     private let statusLabel = UILabel()
-    private let stack = UIStackView()
     private let lockButton = LianaPressButton(frame: .zero)
+    private var results: [VaultEntry] = []
+    private var query = ""
 
     init() {
         super.init(frame: .zero)
@@ -63,24 +64,24 @@ final class PasswordPanelView: UIView {
         statusLabel.textColor = LianaPalette.muted
         statusLabel.numberOfLines = 2
 
-        stack = UIStackView(arrangedSubviews: [searchField, statusLabel, lockButton])
-        stack.axis = .vertical
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        let content = UIStackView(arrangedSubviews: [searchField, statusLabel, lockButton])
+        content.axis = .vertical
+        content.spacing = 10
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        self.contentStack = content
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            content.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
         renderLocked()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private var results: [VaultEntry] = []
-    private var query = ""
+    private var contentStack: UIStackView?
 
     /// 宿主推送新授权（经剪贴板本地载荷），刷新面板。
     func setGrant(_ newGrant: VaultGrant) {
@@ -95,7 +96,7 @@ final class PasswordPanelView: UIView {
 
     private func renderLocked() {
         results = []
-        stack.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
+        contentStack?.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
         statusLabel.text = "锁定中：先在松萝 App 用 Face ID / 主密码解锁密码库，再点上方按钮拉取授权（120 秒内有效）。"
     }
 
@@ -108,11 +109,10 @@ final class PasswordPanelView: UIView {
         let remaining = grant.remainingSeconds()
         results = VaultSearch.filter(grant.entries, query: query, limit: 12)
         statusLabel.text = "已授权：\(grant.entries.count) 条 · 剩余 \(remaining)s（超时自动锁定）"
-        // 重建条目行
-        stack.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
+        contentStack?.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
         if results.isEmpty {
             let empty = LianaUI.label("没有匹配的条目。", size: 13, muted: true)
-            stack.addArrangedSubview(empty)
+            contentStack?.addArrangedSubview(empty)
             return
         }
         for entry in results {
@@ -159,7 +159,7 @@ final class PasswordPanelView: UIView {
                 wrap.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
                 wrap.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
             ])
-            stack.addArrangedSubview(cell)
+            contentStack?.addArrangedSubview(cell)
         }
     }
 
