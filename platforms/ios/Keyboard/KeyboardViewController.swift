@@ -43,6 +43,9 @@ class KeyboardViewController: UIInputViewController {
     private var featurePanel: KeyboardToolsPanel?
     /// 跨设备同步（词库增量 + 配置快照）的发送通道；与剪贴板通道分开，互不抢占。
     private var syncSender: PetLinkSender?
+    /// 验证码浮出芯片（快捷指令自动化写入，120 秒内有效，用过即焚）。
+    private var otpChip: UIView?
+    private var otpChipTimer: Timer?
     /// 命令台：入口收敛的第一步，和旧面板并存（长按「输入工具」进入）。
     private var commandSheet: KeyboardCommandSheet?
     private var clipboardSender: PetLinkSender?
@@ -173,7 +176,12 @@ class KeyboardViewController: UIInputViewController {
         hapticStrong.prepare()
     }
 
-    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); visibleForInput = true; syncToolbarState() }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        visibleForInput = true
+        syncToolbarState()
+        checkPendingOTP()
+    }
 
     override func viewWillDisappear(_ animated: Bool) {
         saveWork?.cancel()
@@ -430,6 +438,85 @@ class KeyboardViewController: UIInputViewController {
         super.viewDidLayoutSubviews()
         updateGeometry()
         rebuildKeyboardIfNeeded(animated: !layoutSignature.isEmpty)
+        checkPendingOTP()
+    }
+
+    /// 检查快捷指令写入的待用验证码：有效则浮出芯片，一键插入（用过即焚）。
+    func checkPendingOTP() {
+        guard let pending = VerificationCodeStore.pending() else { return }
+        guard otpChip == nil else { return }
+        let chip = UIView()
+        chip.backgroundColor = LianaPalette.card
+        chip.layer.cornerRadius = 10
+        chip.layer.cornerCurve = .continuous
+        chip.translatesAutoresizingMaskIntoConstraints = false
+
+        let codeLabel = LianaUI.label(pending.code, size: 17, weight: .semibold)
+        codeLabel.textColor = LianaPalette.ink
+        codeLabel.accessibilityIdentifier = "otp.code"
+        let sourceLabel = LianaUI.label(pending.source, size: 11, muted: true)
+        let insertButton = LianaPressButton(frame: .zero)
+        insertButton.surface = .primary
+        insertButton.rounded = 8
+        insertButton.setTitle("插入", for: .normal)
+        insertButton.titleLabel?.font = LianaPalette.font(13, weight: .medium)
+        insertButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        insertButton.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        insertButton.addAction(UIAction { [weak self] _ in
+            guard let self, let pending = VerificationCodeStore.pending() else { return }
+            self.insertText(pending.code)
+            VerificationCodeStore.consume()
+            self.dismissOTPChip()
+            self.announce("已插入验证码 \(pending.code)")
+        }, for: .touchUpInside)
+        let dismissButton = LianaPressButton(frame: .zero)
+        dismissButton.surface = .plain
+        dismissButton.rounded = 8
+        dismissButton.setTitle("✕", for: .normal)
+        dismissButton.titleLabel?.font = LianaPalette.font(12)
+        dismissButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        dismissButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        dismissButton.addAction(UIAction { [weak self] _ in
+            VerificationCodeStore.clear()
+            self?.dismissOTPChip()
+        }, for: .touchUpInside)
+
+        let row = UIStackView(arrangedSubviews: [codeLabel, UIView(), insertButton, dismissButton])
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        chip.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -6),
+            row.topAnchor.constraint(equalTo: chip.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: chip.bottomAnchor, constant: -6),
+        ])
+        chip.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(chip)
+        NSLayoutConstraint.activate([
+            chip.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            chip.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            chip.topAnchor.constraint(equalTo: view.topAnchor, constant: 2),
+            chip.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        otpChip = chip
+        let remaining = max(1, Int(pending.expiresAt - Date().timeIntervalSince1970))
+        otpChipTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(remaining), repeats: false) { [weak self] _ in
+            self?.hideOTPChip()
+        }
+    }
+
+    private func dismissOTPChip() {
+        otpChip?.removeFromSuperview()
+        otpChip = nil
+        otpChipTimer?.invalidate()
+        otpChipTimer = nil
+    }
+
+    private func hideOTPChip() {
+        VerificationCodeStore.clear()
+        dismissOTPChip()
     }
 
     /// L1 连续性：只有几何签名变化才重建，且重建只换视图、不动输入状态。
