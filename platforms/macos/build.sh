@@ -80,6 +80,7 @@ RUST_LIB="$ROOT/target/release/libliana_ffi.a"
 # swiftc 驱动不支持 -arch：逐架构编译出可执行文件，最后 lipo 合成 Universal
 SWIFT_SOURCES=("$HERE/Sources/main.swift" "$HERE/Sources/Engine.swift" \
     "$HERE/../apple/PetLinkTransport.swift" "$HERE/../apple/PetLinkReceiver.swift" \
+    "$HERE/../apple/PetLinkSync.swift" \
     "$HERE/Sources/PetLinkWindow.swift" \
     "$HERE/Sources/InputSourceRegistration.swift" \
     "$HERE/Sources/CandidateWindow.swift" "$HERE/Sources/AppProfile.swift" \

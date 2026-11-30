@@ -796,6 +796,181 @@ pub extern "C" fn liana_ai_recommend_json(total_ram_mb: u64) -> *mut c_char {
     guard_ptr(|| into_c(liana_ai::recommend_json(total_ram_mb)))
 }
 
+/// —— 跨设备同步载荷（liana-sync CRDT 内核）——
+/// 前端把同步线文本（PetLink kind 3 帧）灌进 Store，合并后导出用户词频 TSV
+/// 直接喂 `liana_user_import`。Store 不持锁：前端单线程顺序调用。
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_new() -> *mut liana_sync::Store {
+    // guard_ptr 只接受 *mut c_char 返回值，Store 指针直接构造（new 不会 panic）
+    Box::into_raw(Box::new(liana_sync::Store::new()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_free(store: *mut liana_sync::Store) {
+    if !store.is_null() {
+        drop(unsafe { Box::from_raw(store) });
+    }
+}
+
+/// 应用一段同步线文本，返回成功应用的行数；解析失败返回 -1（内容不变）。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_apply_wire(
+    store: *mut liana_sync::Store,
+    wire: *const c_char,
+) -> i32 {
+    if store.is_null() {
+        return -1;
+    }
+    let wire = unsafe { cstr(wire) };
+    guard_int(|| {
+        let Some(wire) = wire else { return -1 };
+        let store = unsafe { &mut *store };
+        match liana_sync::ops_from_wire(&wire) {
+            Ok(ops) => {
+                let count = ops.len();
+                for op in &ops {
+                    store.apply(op);
+                }
+                count as i32
+            }
+            Err(_) => -1,
+        }
+    })
+}
+
+/// 导出整个 Store 的线文本（作为回给对端的增量载荷）。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_export_wire(store: *mut liana_sync::Store) -> *mut c_char {
+    if store.is_null() {
+        return std::ptr::null_mut();
+    }
+    guard_ptr(|| {
+        let store = unsafe { &*store };
+        into_c(liana_sync::ops_to_wire(&store.ops()))
+    })
+}
+
+/// 合并后的用户词频：`word\tfreq` 行，可直接喂 `liana_user_import`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_wordfreq_tsv(store: *mut liana_sync::Store) -> *mut c_char {
+    if store.is_null() {
+        return std::ptr::null_mut();
+    }
+    guard_ptr(|| {
+        let store = unsafe { &*store };
+        into_c(store.wordfreq_tsv())
+    })
+}
+
+/// 合并后的配置快照：JSON 对象 `{"key":"value",...}`，由调用方用 `liana_free_string` 释放。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_settings_json(store: *mut liana_sync::Store) -> *mut c_char {
+    if store.is_null() {
+        return std::ptr::null_mut();
+    }
+    guard_ptr(|| {
+        let store = unsafe { &*store };
+        let mut out = String::from("{");
+        for (i, (k, v)) in store.settings().into_iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(&json_escape(k));
+            out.push_str("\":\"");
+            out.push_str(&json_escape(v));
+            out.push('"');
+        }
+        out.push('}');
+        into_c(out)
+    })
+}
+
+/// —— 载荷构建：Swift 只传原始值，转义/线格式规则单一留在 Rust ——
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_push_wordfreq(
+    store: *mut liana_sync::Store,
+    key: *const c_char,
+    word: *const c_char,
+    delta: i64,
+    wall_ms: u64,
+    device: *const c_char,
+) -> i32 {
+    if store.is_null() {
+        return -1;
+    }
+    let (key, word, device) = unsafe { (cstr(key), cstr(word), cstr(device)) };
+    guard_int(|| {
+        let (Some(key), Some(word), Some(device)) = (key, word, device) else {
+            return -1;
+        };
+        let store = unsafe { &mut *store };
+        store.apply(&liana_sync::Op::WordFreq {
+            key,
+            word,
+            delta,
+            at: liana_sync::Hlc::new(wall_ms, device),
+        });
+        1
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_push_setting(
+    store: *mut liana_sync::Store,
+    key: *const c_char,
+    value: *const c_char,
+    wall_ms: u64,
+    device: *const c_char,
+) -> i32 {
+    if store.is_null() {
+        return -1;
+    }
+    let (key, value, device) = unsafe { (cstr(key), cstr(value), cstr(device)) };
+    guard_int(|| {
+        let (Some(key), Some(value), Some(device)) = (key, value, device) else {
+            return -1;
+        };
+        let store = unsafe { &mut *store };
+        store.apply(&liana_sync::Op::Setting {
+            key,
+            value,
+            at: liana_sync::Hlc::new(wall_ms, device),
+        });
+        1
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_sync_push_wordbook(
+    store: *mut liana_sync::Store,
+    key: *const c_char,
+    word: *const c_char,
+    freq: u32,
+    wall_ms: u64,
+    device: *const c_char,
+) -> i32 {
+    if store.is_null() {
+        return -1;
+    }
+    let (key, word, device) = unsafe { (cstr(key), cstr(word), cstr(device)) };
+    guard_int(|| {
+        let (Some(key), Some(word), Some(device)) = (key, word, device) else {
+            return -1;
+        };
+        let store = unsafe { &mut *store };
+        store.apply(&liana_sync::Op::WordBookAdd {
+            key,
+            word,
+            freq,
+            at: liana_sync::Hlc::new(wall_ms, device),
+        });
+        1
+    })
+}
+
 /// 扫描插件目录（皮肤/桌宠/词典数据包），返回目录 JSON：
 /// `{"packs":[{"id","name","version","kind","authors","description","license","permissions","dir"}],
 ///   "errors":[{"dir","error"}]}`。坏包跳过不中断。调用方释放。
@@ -2058,5 +2233,103 @@ mod card_ffi_tests {
     fn null_text_is_rejected_without_crashing() {
         let ptr = unsafe { liana_card_html(std::ptr::null(), std::ptr::null()) };
         assert!(ptr.is_null());
+    }
+
+    #[test]
+    fn sync_store_c_abi_round_trips_wordfreq_and_settings() {
+        unsafe fn take(ptr: *mut c_char) -> String {
+            assert!(!ptr.is_null());
+            let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+            unsafe { liana_free_string(ptr) };
+            s
+        }
+        unsafe {
+            let a = liana_sync_new();
+            let b = liana_sync_new();
+            assert!(!a.is_null() && !b.is_null());
+
+            assert_eq!(
+                liana_sync_push_wordfreq(
+                    a,
+                    c"lex".as_ptr(),
+                    c"松萝".as_ptr(),
+                    3,
+                    1000,
+                    c"mac".as_ptr()
+                ),
+                1
+            );
+            assert_eq!(
+                liana_sync_push_setting(
+                    a,
+                    c"liana.theme".as_ptr(),
+                    c"celadon".as_ptr(),
+                    1000,
+                    c"mac".as_ptr()
+                ),
+                1
+            );
+            assert_eq!(
+                liana_sync_push_wordfreq(
+                    b,
+                    c"lex".as_ptr(),
+                    c"松萝".as_ptr(),
+                    2,
+                    2000,
+                    c"iphone".as_ptr()
+                ),
+                1
+            );
+            assert_eq!(
+                liana_sync_push_setting(
+                    b,
+                    c"liana.theme".as_ptr(),
+                    c"pine".as_ptr(),
+                    2000,
+                    c"iphone".as_ptr()
+                ),
+                1
+            );
+            assert_eq!(
+                liana_sync_push_wordbook(
+                    b,
+                    c"songluo".as_ptr(),
+                    c"松萝".as_ptr(),
+                    800,
+                    2000,
+                    c"iphone".as_ptr()
+                ),
+                1
+            );
+
+            let wire_a = take(liana_sync_export_wire(a));
+            let wire_b = take(liana_sync_export_wire(b));
+
+            let c_wire_b = CString::new(wire_b).unwrap();
+            let c_wire_a = CString::new(wire_a).unwrap();
+            assert_eq!(liana_sync_apply_wire(a, c_wire_b.as_ptr()), 3);
+            assert_eq!(liana_sync_apply_wire(b, c_wire_a.as_ptr()), 2);
+
+            let tsv_a = take(liana_sync_wordfreq_tsv(a));
+            let tsv_b = take(liana_sync_wordfreq_tsv(b));
+            assert_eq!(tsv_a, "松萝\t5");
+            assert_eq!(tsv_b, "松萝\t5");
+
+            let cfg_a = take(liana_sync_settings_json(a));
+            let cfg_b = take(liana_sync_settings_json(b));
+            assert_eq!(cfg_a, "{\"liana.theme\":\"pine\"}");
+            assert_eq!(cfg_b, "{\"liana.theme\":\"pine\"}");
+
+            // 非法线文本与空指针安全拒绝
+            assert_eq!(liana_sync_apply_wire(a, c"BAD\tline\n".as_ptr()), -1);
+            assert_eq!(
+                liana_sync_apply_wire(std::ptr::null_mut(), c"".as_ptr()),
+                -1
+            );
+            assert!(liana_sync_settings_json(std::ptr::null_mut()).is_null());
+
+            liana_sync_free(a);
+            liana_sync_free(b);
+        }
     }
 }

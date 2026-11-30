@@ -10,6 +10,8 @@ final class PetLinkReceiver {
     var clipboardRead: (() throws -> String)?
     var clipboardWrite: ((String) throws -> Void)?
     var onReceived: ((URL, String) -> Void)?
+    /// 同步载荷（kind 3）应用完成：回传合并后的用户词频 TSV 与配置快照。
+    var onSyncApplied: ((String, [String: String]) -> Void)?
     private(set) var port: NWEndpoint.Port?
     private var listener: NWListener?
     private var peers: [UUID: Peer] = [:]
@@ -84,6 +86,28 @@ final class PetLinkReceiver {
         peer.channel.start()
     }
     private func receive(_ kind: UInt8, _ data: Data, peer: Peer) throws {
+        if kind == 3 {
+            // 同步载荷：应用对端增量 → 叠加本端最新状态 → 持久化 → 回传合并结果（一次交换双向收敛）
+            guard peer.approved, data.count <= 65_536,
+                  let wire = String(data: data, encoding: .utf8) else {
+                throw PetLink.Failure.message("同步载荷无效或超过 64KB。")
+            }
+            let local = SyncStoreHost.localSource?()
+            let merged = SyncStoreHost.mergeIncoming(wire: wire, local: local)
+            guard merged.applied >= 0 else {
+                throw PetLink.Failure.message("同步载荷解析失败：两端松萝版本可能不一致。")
+            }
+            let replyBytes = Data(merged.replyWire.utf8)
+            guard replyBytes.count <= 65_536 else {
+                throw PetLink.Failure.message("回传同步载荷超过 64KB。")
+            }
+            peer.channel.send(3, replyBytes)
+            status("已应用 \(merged.applied) 条同步增量，并回传本端状态。")
+            DispatchQueue.main.async { [weak self] in
+                self?.onSyncApplied?(merged.wordfreqTsv, merged.settings)
+            }
+            return
+        }
         if kind == 2 {
             guard peer.approved, let file = peer.file, Int64(data.count) <= peer.remaining else { throw PetLink.Failure.message("文件数据超出约定长度。") }
             try file.write(contentsOf: data)
@@ -103,7 +127,7 @@ final class PetLinkReceiver {
                         self.trusted.insert(id.uuidString)
                         UserDefaults.standard.set(Array(self.trusted), forKey: self.trustedKey)
                         peer.approved = true; peer.awaitingApproval = false
-                        peer.channel.json(["kind": "ready", "clipboard": 1])
+                        peer.channel.json(["kind": "ready", "clipboard": 1, "sync": 1])
                         let names = self.peers.values.compactMap(\.name).filter { !$0.isEmpty }
                         let summary = names.isEmpty ? "" : "（当前 \(names.count) 台：" + names.joined(separator: "、") + "）"
                         self.status("已连接 \(name)，文件会进入松萝收件箱。\(summary)")

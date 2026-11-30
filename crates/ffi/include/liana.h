@@ -257,6 +257,25 @@ char *liana_card_markdown(const char *text, const char *meta);
 /* 版本字符串（静态，勿释放）。 */
 const char *liana_version(void);
 
+/* —— 跨设备同步载荷（liana-sync CRDT 内核：HLC + LWW/G-Counter） ——
+ * Store 不透明，前端单线程顺序调用；乱序/重复投递安全（合并幂等）。
+ * 线文本（wire）为 TSV 行格式（crates/sync）；apply 返回成功行数，解析失败 -1。
+ * 返回字符串由调用方用 liana_free_string 释放。 */
+typedef struct LianaSyncStore LianaSyncStore;
+LianaSyncStore *liana_sync_new(void);
+void liana_sync_free(LianaSyncStore *store);
+int32_t liana_sync_apply_wire(LianaSyncStore *store, const char *wire);
+char *liana_sync_export_wire(LianaSyncStore *store);
+char *liana_sync_wordfreq_tsv(LianaSyncStore *store);
+char *liana_sync_settings_json(LianaSyncStore *store);
+/* 载荷构建：把本端的一条增量灌进 Store（Hlc 由 wall_ms + device 组成，counter 0）。 */
+int32_t liana_sync_push_wordfreq(LianaSyncStore *store, const char *key, const char *word,
+                                 int64_t delta, uint64_t wall_ms, const char *device);
+int32_t liana_sync_push_setting(LianaSyncStore *store, const char *key, const char *value,
+                                uint64_t wall_ms, const char *device);
+int32_t liana_sync_push_wordbook(LianaSyncStore *store, const char *key, const char *word,
+                                 uint32_t freq, uint64_t wall_ms, const char *device);
+
 #ifdef __cplusplus
 }
 #endif

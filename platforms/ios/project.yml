@@ -15,6 +15,7 @@ targets:
       - Shared
       - path: ../apple/PetLinkTransport.swift
       - path: ../apple/PetLinkSender.swift
+      - path: ../apple/PetLinkSync.swift
     dependencies:
       - target: LianaKeyboard
         embed: true
@@ -109,6 +110,7 @@ targets:
       - Keyboard
       - path: ../apple/PetLinkTransport.swift
       - path: ../apple/PetLinkSender.swift
+      - path: ../apple/PetLinkSync.swift
       - Shared
       - path: Resources/base.ifd
         buildPhase: resources
@@ -191,6 +193,7 @@ targets:
       - path: Host/PairingScannerViewController.swift
       - path: ../apple/PetLinkTransport.swift
       - path: ../apple/PetLinkSender.swift
+      - path: ../apple/PetLinkSync.swift
       - path: Resources/base.ifd
         buildPhase: resources
       - path: Resources/mobile.sqlite

@@ -89,6 +89,7 @@ dependencies = [
  "liana-engine",
  "liana-gloss",
  "liana-plugin",
+ "liana-sync",
 ]
 
 [[package]]

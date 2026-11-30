@@ -1,0 +1,179 @@
+import UIKit
+
+/// 键盘侧密码面板：搜索已授权的密码条目，点按插入用户名或密码。
+/// 安全模型：授权由宿主 App（Face ID / 主密码解锁后）经本地剪贴板载荷发放，
+/// 120 秒时窗到期后面板自动回到锁定态；密码插入只走 textDocumentProxy，
+/// 不写系统剪贴板、不入学习模型。
+final class PasswordPanelView: UIView {
+    var onInsert: ((String) -> Void)?
+    var onPullGrant: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    private(set) var grant: VaultGrant?
+    private let searchField = UITextField()
+    private let statusLabel = UILabel()
+    private let stack = UIStackView()
+    private let lockButton = LianaPressButton(frame: .zero)
+
+    init() {
+        super.init(frame: .zero)
+        backgroundColor = LianaPalette.keyboard
+
+        let head = UIStackView(arrangedSubviews: [
+            LianaUI.label("密码", size: 15, weight: .semibold),
+            UIView(),
+        ])
+        head.alignment = .center
+        let done = toolbarButton("xmark", label: "返回键盘", id: "vault.done")
+        done.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        done.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
+        head.addArrangedSubview(done)
+
+        searchField.placeholder = "搜索域名 / 标题 / 用户名"
+        searchField.font = LianaPalette.font(14)
+        searchField.backgroundColor = LianaPalette.soft
+        searchField.textColor = LianaPalette.ink
+        searchField.layer.cornerRadius = 10
+        searchField.textContentType = .none
+        searchField.autocorrectionType = .no
+        searchField.clearButtonMode = .whileEditing
+        searchField.addTarget(self, action: #selector(searchChanged), for: .editingChanged)
+        searchField.heightAnchor.constraint(equalToConstant: 38).isActive = true
+
+        lockButton.surface = .primary
+        lockButton.rounded = 10
+        lockButton.setTitle("从宿主 App 拉取密码授权", for: .normal)
+        lockButton.titleLabel?.font = LianaPalette.font(13, weight: .medium)
+        lockButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        lockButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            switch VaultGrantBox.readGrant() {
+            case .success(let grant):
+                guard !grant.entries.isEmpty else {
+                    statusLabel.text = "剪贴板里没有密码授权：先在松萝 App 解锁密码库并点「把密码授权给键盘」。"
+                    return
+                }
+                self.setGrant(grant)
+            case .failure(let error):
+                statusLabel.text = error.localizedDescription
+            }
+        }, for: .touchUpInside)
+
+        statusLabel.font = LianaPalette.font(12)
+        statusLabel.textColor = LianaPalette.muted
+        statusLabel.numberOfLines = 2
+
+        stack = UIStackView(arrangedSubviews: [searchField, statusLabel, lockButton])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+        ])
+        renderLocked()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var results: [VaultEntry] = []
+    private var query = ""
+
+    /// 宿主推送新授权（经剪贴板本地载荷），刷新面板。
+    func setGrant(_ newGrant: VaultGrant) {
+        grant = newGrant
+        query = searchField.text ?? ""
+        render()
+    }
+
+    @objc private func searchChanged() {
+        render()
+    }
+
+    private func renderLocked() {
+        results = []
+        stack.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
+        statusLabel.text = "锁定中：先在松萝 App 用 Face ID / 主密码解锁密码库，再点上方按钮拉取授权（120 秒内有效）。"
+    }
+
+    private func render() {
+        let valid = grant?.isValid(now: Date().timeIntervalSince1970) ?? false
+        guard valid, let grant else {
+            renderLocked()
+            return
+        }
+        let remaining = grant.remainingSeconds()
+        results = VaultSearch.filter(grant.entries, query: query, limit: 12)
+        statusLabel.text = "已授权：\(grant.entries.count) 条 · 剩余 \(remaining)s（超时自动锁定）"
+        // 重建条目行
+        stack.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
+        if results.isEmpty {
+            let empty = LianaUI.label("没有匹配的条目。", size: 13, muted: true)
+            stack.addArrangedSubview(empty)
+            return
+        }
+        for entry in results {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = 8
+            let userButton = LianaPressButton(frame: .zero)
+            userButton.surface = .utility
+            userButton.rounded = 9
+            userButton.setTitle(entry.username.isEmpty ? "用户名" : entry.username, for: .normal)
+            userButton.titleLabel?.font = LianaPalette.font(12)
+            userButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            userButton.addAction(UIAction { [weak self] _ in
+                guard let self, self.grant?.isValid(now: Date().timeIntervalSince1970) == true else { return }
+                self.onInsert?(entry.username)
+                self.announceInserted("用户名")
+            }, for: .touchUpInside)
+            let passButton = LianaPressButton(frame: .zero)
+            passButton.surface = .primary
+            passButton.rounded = 9
+            passButton.setTitle("密码", for: .normal)
+            passButton.titleLabel?.font = LianaPalette.font(12, weight: .medium)
+            passButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            passButton.addAction(UIAction { [weak self] _ in
+                guard let self, self.grant?.isValid(now: Date().timeIntervalSince1970) == true else { return }
+                self.onInsert?(entry.password)
+                self.announceInserted("密码")
+            }, for: .touchUpInside)
+            let label = LianaUI.label("\(entry.title) · \(entry.domain)", size: 12, muted: true)
+            label.lineBreakMode = .byTruncatingMiddle
+            row.addArrangedSubview(userButton)
+            row.addArrangedSubview(passButton)
+            let wrap = UIStackView(arrangedSubviews: [row, label])
+            wrap.axis = .vertical
+            wrap.spacing = 2
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            wrap.widthAnchor.constraint(equalToConstant: 0).isActive = true
+            let cell = UIView()
+            cell.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(wrap)
+            NSLayoutConstraint.activate([
+                wrap.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+                wrap.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+                wrap.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
+                wrap.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
+            ])
+            stack.addArrangedSubview(cell)
+        }
+    }
+
+    private func announceInserted(_ what: String) {
+        UIAccessibility.post(notification: .announcement, argument: "已插入\(what)")
+    }
+
+    private func toolbarButton(_ symbol: String, label: String, id: String) -> UIButton {
+        let button = LianaPressButton(frame: .zero)
+        button.rounded = 10
+        button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 18, weight: .regular), forImageIn: .normal)
+        button.setImage(UIImage(systemName: symbol), for: .normal)
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = id
+        return button
+    }
+}

@@ -74,6 +74,9 @@ run kaomoji-catalog \
 run t9-disambiguator \
   platforms/ios/Keyboard/T9Disambiguator.swift \
   platforms/ios/Tests/T9DisambiguatorTests.swift
+run vault-core \
+  platforms/ios/Shared/VaultCore.swift \
+  platforms/ios/Tests/VaultCoreTests.swift
 
 echo
 echo "通过 ${PASSED}，失败 ${FAILED}"

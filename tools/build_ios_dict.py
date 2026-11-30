@@ -53,7 +53,7 @@ def merge_dir(rows, directory):
     return total
 
 
-def select_rows(source, limit):
+def select_rows(source, limit, priors_dir=None):
     rows = read_rows(source)
     # Every character from the desktop dictionary stays available: a missing
     # glyph is much worse on a phone than a rare one taking a candidate slot.
@@ -73,6 +73,13 @@ def select_rows(source, limit):
         readings.sort(reverse=True)
         for freq, py in readings[:2]:
             chosen[(word, py)] = freq
+    # 口语包（packs/mobile/colloquial.tsv）优先落位：像「脚趾头」「牛唇不对马嘴」
+    # 这类真人口语词词频不高，纯频次切片必然挤掉它们——人工策展的词必须
+    # 先于 --limit 截断落位。
+    if priors_dir is not None:
+        # packs/ 的 read_rows 是 (word, pinyin) → freq；chosen 同构，逐文件 merge
+        for path in sorted(priors_dir.glob('*.tsv')):
+            merge_rows(chosen, path)
     priors = source.parents[2] / 'pinyin/data/jianpin.tsv'
     wanted = set()
     if priors.exists():
@@ -119,9 +126,9 @@ def main():
     if args.all:
         rows = merge_all(args.source, args.merge_dir)
     else:
-        if args.merge_dir:
-            parser.error('--merge-dir is only valid together with --all')
-        rows = select_rows(args.source, args.limit)
+        if len(args.merge_dir) > 1:
+            parser.error('core 档最多接受一个 --merge-dir（口语补缺包）')
+        rows = select_rows(args.source, args.limit, args.merge_dir[0] if args.merge_dir else None)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(''.join(
         '%s\t%s\t%d\n' % (word, pinyin, frequency)

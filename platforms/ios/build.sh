@@ -22,8 +22,10 @@ mkdir -p "$DICT_BUILD"
 rm -f "$DICT_BUILD/mobile-core.tsv" "$DICT_BUILD/mobile-full.tsv" "$DICT_BUILD/packs"
 ln -s "$ROOT/crates/dict/data/packs" "$DICT_BUILD/packs"
 CORE_LIMIT="${LIANA_IOS_CORE_LIMIT:-100000}"
+# 口语补缺包（脚趾头/牛唇不对马嘴等 9 词）先于 --limit 截断落位进 core 档
 python3 "$ROOT/tools/build_ios_dict.py" "$ROOT/crates/dict/data/base-large.tsv" \
-    "$DICT_BUILD/mobile-core.tsv" --limit "$CORE_LIMIT"
+    "$DICT_BUILD/mobile-core.tsv" --limit "$CORE_LIMIT" \
+    --merge-dir "$ROOT/crates/dict/data/packs/mobile"
 cargo run --quiet --manifest-path "$ROOT/Cargo.toml" -p xtask -- \
     dict build "$DICT_BUILD/mobile-core.tsv" -o "$HERE/Resources/base.ifd"
 # 整句搭配模型必须与 base.ifd 同目录（内核按 base.ifd 旁边的 base.lm 加载）。

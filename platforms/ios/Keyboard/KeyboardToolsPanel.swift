@@ -13,6 +13,8 @@ final class KeyboardToolsPanel: UIView {
     var onDevices: (() -> Void)?
     var onLayout: (() -> Void)?
     var onClose: (() -> Void)?
+    /// 跨设备同步：词库增量 + 配置快照（PetLink kind 3，一次交换双向收敛）。
+    var onSyncLexicon: (() -> Void)?
     private let content = LianaUI.vertical(spacing: 6)
     private let message = LianaUI.label("", size: 12, muted: true)
     private let tabs = LianaUI.segment(["输入", "表情", "同步", "词库"])
@@ -131,6 +133,7 @@ final class KeyboardToolsPanel: UIView {
                 button("接收配对", icon: "link", id: "tools.receive") { [weak self] in self?.onReceive?() },
                 button("外接设备", icon: "waveform", id: "tools.devices") { [weak self] in self?.onDevices?() },
             ]))
+            content.addArrangedSubview(button("同步词库与配置", icon: "arrow.triangle.2.circlepath", id: "tools.sync.lexicon") { [weak self] in self?.onSyncLexicon?() })
             content.addArrangedSubview(LianaUI.label("同一局域网内，按需同步文字。首次先在 App 配对 Mac。", size: 12, muted: true))
         default:
             content.spacing = 8

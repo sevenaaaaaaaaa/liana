@@ -74,6 +74,19 @@ final class LianaInputController: IMKInputController {
         }
         engine.setTraditional(UserDefaults.standard.bool(forKey: Self.traditionalKey))
         observePetActions()
+        // 跨设备同步（词库增量 + 配置快照）：合并结果只进活跃会话
+        NotificationCenter.default.addObserver(forName: .lianaSyncWordFreq, object: nil, queue: .main) { [weak self] note in
+            guard let self, Self.activeController === self,
+                  let tsv = note.object as? String, !tsv.isEmpty else { return }
+            _ = self.engine.importUserModel(tsv)
+        }
+    }
+
+    /// 跨设备同步的本端数据源：优先活跃会话实时词频，否则回退已落盘加密库。
+    static func syncLocalSource() -> (tsv: String, device: String) {
+        let live = activeController?.engine.exportUserModel() ?? ""
+        let tsv = live.isEmpty ? EncryptedStore.shared.userModelTsv : live
+        return (tsv, PetLinkWindow.macDeviceID())
     }
 
     /// 桌宠与菜单的跨实例动作走通知；只有活跃会话响应。

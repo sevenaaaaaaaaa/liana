@@ -41,6 +41,8 @@ class KeyboardViewController: UIInputViewController {
     private var renderedCandidateFont: Double = 0
     private var handwritingPanel: HandwritingPanel?
     private var featurePanel: KeyboardToolsPanel?
+    /// 跨设备同步（词库增量 + 配置快照）的发送通道；与剪贴板通道分开，互不抢占。
+    private var syncSender: PetLinkSender?
     /// 命令台：入口收敛的第一步，和旧面板并存（长按「输入工具」进入）。
     private var commandSheet: KeyboardCommandSheet?
     private var clipboardSender: PetLinkSender?
@@ -184,6 +186,7 @@ class KeyboardViewController: UIInputViewController {
         rawInput = ""; candidateRaw = ""; candidates = []; composingText = ""
         handwritingPanel?.clear(); renderCandidates()
         clipboardSender?.disconnect(); clipboardSender = nil
+        syncSender?.disconnect(); syncSender = nil
         _ = engine.submit(.save, document: nil)
         preferences.save()
         devicePanel?.stop()
@@ -2179,6 +2182,7 @@ extension KeyboardViewController {
         panel.onCursor = { [weak self] delta in self?.moveCursor(delta) }
         panel.onClipboardSend = { [weak self] in self?.clipboardToMac(pull: false) }
         panel.onClipboardReceive = { [weak self] in self?.clipboardToMac(pull: true) }
+        panel.onSyncLexicon = { [weak self] in self?.syncLexiconToMac() }
     }
     @objc private func openLegacyToolsLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
@@ -2294,6 +2298,78 @@ extension KeyboardViewController {
         sender.onFailure = { [weak self, weak sender] in sender?.disconnect(silent: true); self?.clipboardSender = nil }
         sender.connect(profile: profile)
     }
+    /// 跨设备同步：把学习词频增量与配置快照推给 Mac，Mac 回传它的 Store，
+    /// 一次交换双向收敛（CRDT 幂等，重复同步无副作用）。
+    private func syncLexiconToMac() {
+        guard hasFullAccess else { announce("同步词库与配置需要在键盘设置里允许完全访问。"); return }
+        guard let profile = PetLink.load(account: "keyboard.mac") else {
+            announce("先在主 App「移动输入工具」复制 Mac 配对，在这里接收配对后再同步。")
+            return
+        }
+        _ = engine.submit(.save, document: nil)  // 把学习记录落进 user_dict_tsv
+        engine.whenIdle { [weak self] in
+            guard let self else { return }
+            let tsv = UserDefaults.standard.string(forKey: "user_dict_tsv") ?? ""
+            self.syncSender?.disconnect()
+            let defaults = UserDefaults.standard
+            let id = defaults.string(forKey: "PetLink.keyboardID").flatMap(UUID.init(uuidString:)) ?? UUID()
+            defaults.set(id.uuidString, forKey: "PetLink.keyboardID")
+            let sender = PetLinkSender(deviceID: id, deviceName: "松萝 iOS 键盘")
+            self.syncSender = sender
+            sender.onStatus = { [weak self] in self?.announce($0) }
+            sender.onFailure = { [weak self, weak sender] in sender?.disconnect(silent: true); self?.syncSender = nil }
+            sender.onDisconnected = { [weak self] in self?.syncSender = nil }
+            sender.onSyncReceived = { [weak self, weak sender] merged, settings in
+                guard let self else { return }
+                let existing = UserDefaults.standard.string(forKey: "user_dict_tsv") ?? ""
+                let combined = Self.mergeUserTsv(existing: existing, incoming: merged)
+                UserDefaults.standard.set(combined, forKey: "user_dict_tsv")
+                let settingsCount = SyncStoreHost.applySettings(settings)
+                if settingsCount > 0 {
+                    self.preferences = KeyboardPreferences.load()
+                    self.hapticsEnabled = UserDefaults.standard.object(forKey: "keyboard.haptics") as? Bool ?? true
+                    self.applyAppearance(animated: true)
+                    self.applyPreferences(persist: false)
+                }
+                self.send(.mode(self.currentMode()))  // 重建会话，合并后的学习词立即生效
+                sender?.disconnect(silent: true)
+                self.syncSender = nil
+                self.announce("同步完成：合并后的词库与配置已生效。")
+            }
+            sender.onReady = { [weak sender] in sender?.sendSync(userTsv: tsv, device: id.uuidString) }
+            sender.connect(profile: profile)
+        }
+    }
+
+    /// 合并同步词频 TSV 与本地 user_dict_tsv：保留 @pair/@phrase/@pin/@ban 等高级行，词频取较大值。
+    private static func mergeUserTsv(existing: String, incoming: String) -> String {
+        var counts: [String: Int] = [:]
+        var extraLines: [String] = []
+        var seenExtra = Set<String>()
+        for line in existing.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            if trimmed.hasPrefix("@") {
+                if seenExtra.insert(trimmed).inserted { extraLines.append(trimmed) }
+                continue
+            }
+            let parts = trimmed.split(separator: "\t", omittingEmptySubsequences: false)
+            if parts.count >= 2, let c = Int(parts[1]) {
+                counts[String(parts[0])] = max(counts[String(parts[0])] ?? 0, c)
+            }
+        }
+        for line in incoming.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = trimmed.split(separator: "\t", omittingEmptySubsequences: false)
+            if parts.count >= 2, !parts[0].hasPrefix("@"), let c = Int(parts[1]), c > 0 {
+                counts[String(parts[0])] = max(counts[String(parts[0])] ?? 0, c)
+            }
+        }
+        var out = counts.keys.sorted().map { "\($0)\t\(counts[$0]!)" }
+        out.append(contentsOf: extraLines)
+        return out.isEmpty ? "" : out.joined(separator: "\n") + "\n"
+    }
+
     private func importSystemLexicon() {
         announce("正在读取系统公开的补充词库…")
         requestSupplementaryLexicon { [weak self] lexicon in

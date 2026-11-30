@@ -101,6 +101,18 @@ final class PetLinkWindow: NSWindowController {
                     PetWindowController.shared.showToast(line, duration: 6)
                 } else { GlassToast.shared.show(line, symbol: "tray.and.arrow.down.fill", duration: 6) }
             }
+            // 跨设备同步（词库增量 + 配置快照）：先合并进加密库落盘（保 @pair/@phrase），再通知活跃会话加载
+            receiver.onSyncApplied = { tsv, settings in
+                if !tsv.isEmpty {
+                    EncryptedStore.shared.mergeUserModel(tsv: tsv)
+                    NotificationCenter.default.post(name: .lianaSyncWordFreq, object: EncryptedStore.shared.userModelTsv)
+                }
+                if !settings.isEmpty {
+                    _ = SyncStoreHost.applySettings(settings)
+                    NotificationCenter.default.post(name: .lianaSyncSettings, object: settings)
+                }
+            }
+            SyncStoreHost.localSource = { LianaInputController.syncLocalSource() }
             receiver.start()
             UserDefaults.standard.set(true, forKey: "PetLink.enabled")
             toggle.title = "停止接收"; copy.isEnabled = true
@@ -141,6 +153,14 @@ final class PetLinkWindow: NSWindowController {
     }
     private func renderQR(_ code: String) {
         qr.image = Self.pairingImage(code)
+    }
+    /// Mac 在同步 HLC 里的设备身份：首次生成后持久化。
+    static func macDeviceID() -> String {
+        let key = "PetLink.macDeviceID"
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        return id
     }
     static func pairingImage(_ code: String) -> NSImage? {
         let filter = CIFilter(name: "CIQRCodeGenerator")!

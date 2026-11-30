@@ -39,6 +39,13 @@ final class MobileToolsHomeViewController: UIViewController {
             id:"tools.devices"
         ) { [weak self] in self?.presentSheet(LianaGuideViewController()) })
 
+        stack.addArrangedSubview(LianaActionRow(
+            title:"本地密码库",
+            subtitle:"Bitwarden / 1Password / KeePass 导入，Face ID 解锁，键盘 120 秒授权",
+            icon:"key.horizontal",
+            id:"tools.vault"
+        ) { [weak self] in self?.presentSheet(PasswordVaultViewController()) })
+
         let licenses = LianaUI.button("开源代码与许可", role:.plain, id:"tools.licenses") {
             UIApplication.shared.open(URL(string:"https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor")!)
         }
