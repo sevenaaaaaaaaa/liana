@@ -768,6 +768,7 @@ fn lm_cmd(args: &[String]) -> Result<(), String> {
             })
         }
         Some("wiki-text") => lm_from_text::wiki_text(&args[1..]),
+        Some("merge-fill") => lm_from_text::merge_fill(&args[1..]),
         Some("prune") => lm_prune(&args[1..]),
         Some("get") => {
             let path = args.get(1).ok_or("需要 .lm 路径")?;

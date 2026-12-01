@@ -128,15 +128,16 @@ fn sample_gram_scores(
     let g = GramFile::open(gram_path)?;
     let mut all: [Vec<f64>; 5] = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     let mut seen = 0u64;
+    // 注意 keep_prefix 是**子树剪枝器**：对每个已解码前缀返回 false 会剪掉整棵子树。
+    // 单字前缀必须放行（所有 2~4 字搭配都经过它），长度过滤放在 emit 侧做——
+    // 否则 0 采样，分位标定全返 0，整个模型被 8.05 阈值滤成 0 条。
     g.for_each(
-        &|prefix| prefix.len() >= 2 && prefix.len() <= max_len,
+        &|prefix| prefix.len() <= max_len,
         &mut |chars, v| {
             seen += 1;
-            if seen % 13 == 0 {
-                let l = chars.len();
-                if all[l].len() < per_len {
-                    all[l].push(v as f64 / 10000.0);
-                }
+            let l = chars.len();
+            if seen % 13 == 0 && (2..=max_len).contains(&l) && all[l].len() < per_len {
+                all[l].push(v as f64 / 10000.0);
             }
         },
     );
@@ -153,6 +154,102 @@ fn quantile_score(rank: usize, total: usize, samples: &[f64]) -> f64 {
     }
     let idx = rank.min(total - 1) * samples.len() / total.max(1);
     samples[idx.min(samples.len() - 1)]
+}
+
+// ────────────────────────── 补洞合并 ──────────────────────────
+
+/// `lm merge-fill --base <万象.lm> --holes <自建.lm> -o <merged.lm>`。
+///
+/// 整体替换自建模型是负收益（书面语域错配 + 2 字档量化映射塌缩），但覆盖空洞是真实的
+/// （万象缺 `超市的`，junction 记 0 分让词频 1501 的「潮湿」反超 7368 的「超市」）。
+/// 补洞合并：base 条目原样保留（零回归），自建模型只填 base 没有的键。
+/// 分数语义已对齐（两边都是 ln 语料频次量级的搭配分），洞条目按自建分进入。
+pub fn merge_fill(args: &[String]) -> Result<(), String> {
+    use std::collections::HashSet;
+
+    let (mut base, mut holes, mut out) = (None, None, None);
+    // 洞条目分数衰减：分位标定把 2.1GB 语料的排名映射到 48GB 语料的分数尺度，
+    // 等于给书面语搭配超发证据（wiki 高频 ≠ 聊天高频）。scale<1 收敛到「证据弱但存在」。
+    let (mut scale, mut max_len) = (1.0f32, MAX_KEY_CHARS);
+    let mut i = 0;
+    while i < args.len() {
+        let next = || args.get(i + 1).cloned().ok_or(format!("{} 缺值", args[i]));
+        match args[i].as_str() {
+            "--base" => {
+                base = Some(next()?);
+                i += 2;
+            }
+            "--holes" => {
+                holes = Some(next()?);
+                i += 2;
+            }
+            "-o" => {
+                out = Some(next()?);
+                i += 2;
+            }
+            "--holes-scale" => {
+                scale = next()?.parse().map_err(|_| "--holes-scale 要数字")?;
+                i += 2;
+            }
+            "--holes-max-len" => {
+                max_len = next()?.parse().map_err(|_| "--holes-max-len 要整数")?;
+                i += 2;
+            }
+            other => return Err(format!("未知参数: {other}")),
+        }
+    }
+    let (base, holes, out) = (
+        base.ok_or("--base 缺万象档")?,
+        holes.ok_or("--holes 缺自建档")?,
+        out.ok_or("需要 -o 输出路径")?,
+    );
+    let t0 = std::time::Instant::now();
+
+    let load = |p: &str| -> Result<Collocations, String> {
+        let bytes = std::fs::read(p).map_err(|e| format!("读不到 {p}: {e}"))?;
+        Collocations::from_bytes(&bytes).map_err(|e| format!("{p}: {e:?}"))
+    };
+    let base_lm = load(&base)?;
+    let base_entries = base_lm.entries();
+    let hole_lm = load(&holes)?;
+    let hole_entries = hole_lm.entries();
+    println!(
+        "base {}: {} 条；holes {}: {} 条",
+        base,
+        base_entries.len(),
+        holes,
+        hole_entries.len()
+    );
+
+    let mut seen: HashSet<String> = HashSet::with_capacity(base_entries.len());
+    let mut merged: Vec<(String, f32)> = Vec::with_capacity(base_entries.len() + hole_entries.len());
+    for (text, score) in base_entries {
+        seen.insert(text.clone());
+        merged.push((text, score));
+    }
+    let mut filled = 0usize;
+    for (text, score) in hole_entries {
+        if text.chars().count() > max_len {
+            continue;
+        }
+        // 衰减：保留「存在证据」的排序，压低与 base 竞争的火力
+        let score = 8.0 + (score - 8.0) * scale;
+        if seen.insert(text.clone()) {
+            merged.push((text, score));
+            filled += 1;
+        }
+    }
+
+    let lm = Collocations::build(merged);
+    let bytes = lm.to_bytes();
+    std::fs::write(&out, &bytes).map_err(|e| format!("写 {out} 失败: {e}"))?;
+    println!(
+        "已写出 {out}：{} 条（base 原样 + 补洞 {filled}），{:.1} MB，用时 {:.0}s",
+        lm.len(),
+        bytes.len() as f64 / 1e6,
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
 }
 
 // ────────────────────────── 维基 dump → 纯文本 ──────────────────────────
