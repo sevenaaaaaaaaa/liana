@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 mod eval_words;
 mod gram;
+mod lm_from_text;
 
 use liana_dict::Dictionary;
 use liana_dict::import::{ImportReport, parse_rime_dict, parse_rime_dicts, parse_tsv};
@@ -685,6 +686,88 @@ fn lm_cmd(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("build") => lm_build(&args[1..]),
+        Some("from-text") => {
+            // 自建搭配模型：`lm from-text 语料/*.txt -o base.lm [--calibrate 万象.gram] …`
+            let mut inputs = Vec::new();
+            let (mut out, mut top_chars, mut min_count) = (None, 10000usize, 20u32);
+            let (mut max2, mut max3, mut max4) = (2_000_000usize, 24_000_000usize, 32_000_000usize);
+            let (mut prune_at, mut calibrate, mut score_scale) =
+                (250_000_000usize, None::<String>, 0.6f64);
+            let mut i = 1;
+            while i < args.len() {
+                let next = || args.get(i + 1).cloned().ok_or(format!("{} 缺值", args[i]));
+                // 带值参数必须步进 2：否则参数值会被当成输入文件
+                //（表现为「读不到 /tmp/base-wiki.lm」——-o 的输出路径被当输入打开）
+                match args[i].as_str() {
+                    "-o" => {
+                        out = Some(next()?);
+                        i += 2;
+                    }
+                    "--top-chars" => {
+                        top_chars = next()?.parse().map_err(|_| "--top-chars 要整数")?;
+                        i += 2;
+                    }
+                    "--min-count" => {
+                        min_count = next()?.parse().map_err(|_| "--min-count 要整数")?;
+                        i += 2;
+                    }
+                    "--max-2gram" => {
+                        max2 = next()?.parse().map_err(|_| "--max-2gram 要整数")?;
+                        i += 2;
+                    }
+                    "--max-3gram" => {
+                        max3 = next()?.parse().map_err(|_| "--max-3gram 要整数")?;
+                        i += 2;
+                    }
+                    "--max-4gram" => {
+                        max4 = next()?.parse().map_err(|_| "--max-4gram 要整数")?;
+                        i += 2;
+                    }
+                    "--prune-at" => {
+                        prune_at = next()?.parse().map_err(|_| "--prune-at 要整数")?;
+                        i += 2;
+                    }
+                    "--calibrate" => {
+                        calibrate = Some(next()?);
+                        i += 2;
+                    }
+                    "--score-scale" => {
+                        score_scale = next()?.parse().map_err(|_| "--score-scale 要数字")?;
+                        i += 2;
+                    }
+                    other => {
+                        inputs.push(PathBuf::from(other));
+                        i += 1;
+                    }
+                }
+            }
+            // 目录输入展开为其中的 .txt（维基抽取与字幕解包都落成纯文本）
+            let mut files = Vec::new();
+            for p in &inputs {
+                if p.is_dir() {
+                    let mut kids: Vec<PathBuf> = std::fs::read_dir(p)
+                        .map_err(|e| format!("读目录 {p:?}: {e}"))?
+                        .filter_map(|e| e.ok().map(|e| e.path()))
+                        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+                        .collect();
+                    kids.sort();
+                    files.extend(kids);
+                } else {
+                    files.push(p.clone());
+                }
+            }
+            lm_from_text::run(lm_from_text::FromTextOptions {
+                inputs: files,
+                out: out.ok_or("需要 -o 输出路径")?,
+                top_chars,
+                max_per_len: [0, 0, max2, max3, max4],
+                min_count,
+                prune_at,
+                calibrate,
+                score_scale,
+            })
+        }
+        Some("wiki-text") => lm_from_text::wiki_text(&args[1..]),
         Some("prune") => lm_prune(&args[1..]),
         Some("get") => {
             let path = args.get(1).ok_or("需要 .lm 路径")?;
@@ -697,7 +780,7 @@ fn lm_cmd(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("用法: xtask lm stats|sample <.gram> [搭配…]\n      xtask lm build <.gram> -o <base.lm> [--max-len 3] [--min-value 0] [--top-chars 6000]\n      xtask lm prune <in.lm> -o <out.lm> [--min-score S] [--max-entries N]".into()),
+        _ => Err("用法: xtask lm stats|sample <.gram> [搭配…]\n      xtask lm build <.gram> -o <base.lm> [--max-len 3] [--min-value 0] [--top-chars 6000]\n      xtask lm wiki-text <dump.xml> -o <out.txt> [--min-page N]（维基 dump 抽正文）\n      xtask lm from-text <语料.txt|目录> -o <base.lm> [--calibrate <万象.gram>] [--top-chars N]\n                          [--max-2gram N] [--max-3gram N] [--max-4gram N] [--min-count N]\n      xtask lm prune <in.lm> -o <out.lm> [--min-score S] [--max-entries N]".into()),
     }
 }
 
