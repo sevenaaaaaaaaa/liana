@@ -41,6 +41,9 @@ run pet-studio \
 run pet-gaze-gate \
   platforms/macos/Sources/PetGazeGate.swift \
   platforms/macos/tests/PetGazeGateTests.swift
+run openflow-kb-sync \
+  platforms/macos/Sources/OpenFlowKBSync.swift \
+  platforms/macos/tests/OpenFlowKBSyncTests.swift
 
 echo "==> iOS 纯逻辑（不依赖 UIKit）"
 run language-catalog \
