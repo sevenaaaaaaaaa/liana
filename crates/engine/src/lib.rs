@@ -31,8 +31,8 @@ pub mod feed;
 pub mod stats;
 pub use app_mode::AppModeMemory;
 
-/// 单次组合态最多返回的候选数（前端分页展示）。
-pub const MAX_CANDIDATES: usize = 30;
+/// 单次组合态最多返回的候选数（前端分页展示；足够覆盖单音节全部常用同音字）。
+pub const MAX_CANDIDATES: usize = 120;
 /// 中英混输时最多掺入的英文候选数。
 const MAX_MIXED_ENGLISH: usize = 5;
 /// 候选栏里给目标语言留的格数（"打中文出英文"）：3 条够选，再多就把中文挤下去。
@@ -506,10 +506,11 @@ impl Session {
     }
 
     /// 组合是否已是「英文串」：缓冲非空、模式可打中文、且没有任何**全覆盖**
-    /// 的**纯汉字**候选——整串解码不出中文（`example`；部分覆盖的零星单字与
-    /// 带旁路音节的拼装句「e大mo了」不算），或全覆盖命中英文词（`hello`），
-    /// 或含下划线（`get_user`，标识符意图），或已含网址/邮箱分隔符
-    /// （`@` `.` 等，见 `url_prefix_like`）。中文组合绝不触发。
+    /// 的**含汉字真实候选**——整串解码不出中文（`example`；部分覆盖的零星单字与
+    /// 带旁路音节的拼装句「e大mo了」因重罚 `score <= -15` 不算），或全覆盖只命中
+    /// 纯 ASCII 英文/拉丁词（`hello`、`github`、`wifi`），或含下划线（`get_user`），
+    /// 或已含网址/邮箱分隔符（`@` `.` 等，见 `url_prefix_like`）。
+    /// 含汉字的中英混合句/词（`我家的Wi-Fi密码是`、`B 站`、`U 盘`）不是英文串，空格照常选候选。
     /// FFI 的 englishLike 与此同源。
     pub fn english_like(&self) -> bool {
         let raw_len = self.buffer.chars().count();
@@ -518,7 +519,10 @@ impl Session {
             && (self.buffer.contains('_')
                 || self.url_prefix_like()
                 || !self.comp.candidates.iter().any(|c| {
-                    c.consumed == raw_len && c.text.chars().all(is_phrase_char)
+                    c.consumed == raw_len
+                        && c.kind != CandidateKind::Literal
+                        && c.score > -15.0
+                        && c.text.chars().any(is_phrase_char)
                 }))
     }
 
@@ -643,6 +647,159 @@ impl Session {
     /// （短语必须绑定按键才能被拼音召回），但 unigram 与上下文对
     /// 「说完接着打字」同样有效——语音上屏的词会给下一个打的词二元组加分。
     pub fn commit_external(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.user.record(text);
+        self.learn_context(text);
+    }
+
+    /// 热切换当前会话使用的词典（用户导入新词库或开关词包后无需重启进程）。
+    pub fn set_dictionary(&mut self, dict: Arc<Dictionary>) {
+        self.dict = dict;
+        self.refresh();
+    }
+
+    pub fn dictionary(&self) -> &Dictionary {
+        &self.dict
+    }
+
+    /// 联想词预测（上屏后、组合缓冲为空时调用）：
+    /// 融合三路纯离线信号：
+    /// 1. 用户个人二元组（`UserModel::next_words`，最贴合个人表达习惯）；
+    /// 2. 词典扩展词后缀（`Dictionary::associations`，如「人工」→「智能」「客服」，「候选」→「词」「人」）；
+    /// 3. 字级搭配模型自然接续（`Collocations::predict_next`，如「今天」→「天气」「下午」「我们」）。
+    ///
+    /// 自动剔除屏蔽词（`is_banned`）、去重、结合用户词频与繁体显示模式。
+    pub fn predictions(&self, limit: usize) -> Vec<Candidate> {
+        use std::collections::HashMap;
+
+        if limit == 0 || !self.is_chinese() || !self.buffer.is_empty() {
+            return Vec::new();
+        }
+        let Some(prev) = self.last_committed.as_deref() else {
+            return Vec::new();
+        };
+        if prev.is_empty() || !prev.chars().rev().next().is_some_and(is_phrase_char) {
+            return Vec::new();
+        }
+
+        // 取最近提交上下文末尾最多 4 个连续汉字（供双字上下文与扩展词匹配）
+        let context: String = {
+            let joined = self
+                .committed_window
+                .iter()
+                .rev()
+                .take(3)
+                .rev()
+                .cloned()
+                .collect::<String>();
+            let chars: Vec<char> = joined.chars().collect();
+            let start = chars.len().saturating_sub(4);
+            chars[start..].iter().collect()
+        };
+
+        let mut scores: HashMap<String, f64> = HashMap::new();
+        let mut push = |word: &str, score: f64| {
+            if word.is_empty()
+                || word == prev
+                || !word.chars().all(is_phrase_char)
+                || self.user.is_banned(word)
+            {
+                return;
+            }
+            let boosted = score + self.user.bonus(word) * 0.5;
+            let slot = scores.entry(word.to_string()).or_insert(f64::NEG_INFINITY);
+            if boosted > *slot {
+                *slot = boosted;
+            }
+        };
+
+        // 1) 用户个人二元组（绝对最高权重：越用越懂个人表达）
+        for (next, count) in self.user.next_words(prev, limit * 2) {
+            let s = 60.0 + 4.0 * (count as f64 + 1.0).ln();
+            push(next, s);
+        }
+
+        // 2) 词典扩展词（以刚上屏词或上下文末尾 2 字为前缀的更长词条，高精准）
+        let prev_chars = prev.chars().count();
+        if (1..=4).contains(&prev_chars) {
+            for (suffix, freq) in self.dict.associations(prev, limit * 3) {
+                let suffix_len = suffix.chars().count();
+                // 刚上屏 1 字时，要求词频足够高，避免生僻词联想
+                if prev_chars == 1 && freq < 500 {
+                    continue;
+                }
+                let len_bonus = if suffix_len >= 2 { 2.0 } else { 0.0 };
+                let s = 24.0 + (freq as f64).ln() * 1.15 + len_bonus;
+                push(&suffix, s);
+            }
+        }
+        // 上下文末尾 2 字（覆盖「上屏 1 字 + 之前 1 字」形成的连环词，如「人工」+「智」→「能」）
+        let tail2: String = context
+            .chars()
+            .rev()
+            .take(2)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if tail2 != prev && tail2.chars().count() == 2 && tail2.chars().all(is_phrase_char) {
+            for (suffix, freq) in self.dict.associations(&tail2, limit * 2) {
+                let s = 21.0 + (freq as f64).ln();
+                push(&suffix, s);
+            }
+        }
+
+        // 3) 字级搭配模型自然接续（经词典常用词频校验，拒绝无意义残片；与扩展词双重命中时叠加加成）
+        if let Some(lm) = self.dict.collocations() {
+            let lm_ctx = if context.chars().count() >= 2 {
+                context.as_str()
+            } else {
+                prev
+            };
+            for (suffix, lm_score) in lm.predict_next(lm_ctx, limit * 8) {
+                if suffix == prev || !suffix.chars().all(is_phrase_char) || self.user.is_banned(&suffix) {
+                    continue;
+                }
+                let wf = self.dict.word_freq(&suffix);
+                let char_len = suffix.chars().count();
+                // 1 字接续要求极高频单字；2 字及以上要求词典里确实是常用词
+                let min_freq = if char_len == 1 { 8_000 } else { 800 };
+                if wf < min_freq {
+                    continue;
+                }
+                let lm_delta = (f64::from(lm_score) - 8.0).clamp(0.0, 12.0);
+                if let Some(existing) = scores.get_mut(&suffix) {
+                    *existing += lm_delta * 0.45;
+                } else {
+                    let s = 12.0 + lm_delta * 0.85 + (wf as f64).ln() * 0.65;
+                    let boosted = s + self.user.bonus(&suffix) * 0.5;
+                    scores.insert(suffix, boosted);
+                }
+            }
+        }
+
+        let mut ranked: Vec<(String, f64)> = scores.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked.truncate(limit);
+
+        ranked
+            .into_iter()
+            .map(|(text, score)| {
+                let shown = if self.traditional {
+                    liana_zhconv::s2t(&text)
+                } else {
+                    text
+                };
+                Candidate::new(shown, 0, CandidateKind::Phrase, score).with_comment("联想")
+            })
+            .collect()
+    }
+
+    /// 确认选用一条联想词上屏：记词 + 更新二元组与提交上下文窗口（支持连续链式联想）。
+    pub fn commit_prediction(&mut self, text: &str) {
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -997,6 +1154,20 @@ impl Session {
         }
         let active = self.script_id();
         if active.is_empty() {
+            return;
+        }
+        // 只在「拼音↔日文」互判时调用日文词典；先做零成本早退，
+        // 避免中文模式下第 2 个字母（如 `ni`）触发 6 万条日文 JMdict 常驻内存。
+        if active == "zh" {
+            if chars < 3 {
+                return;
+            }
+            let zh_cov = script::pinyin_coverage(&lower);
+            if chars <= 4 && zh_cov >= 0.99 {
+                return;
+            }
+        } else if active != "ja" {
+            // 当前语言既不是中文也不是日文（如 en），下方只处理 ja↔zh，直接跳过。
             return;
         }
         let exact = self.en.contains(&lower);
@@ -1539,7 +1710,9 @@ impl Session {
     fn push_english_candidates(&self, cands: &mut Vec<liana_core::Candidate>) {
         use liana_core::CandidateKind;
         let raw = self.buffer.as_str();
-        let has_real_zh = cands.iter().any(|c| c.kind != CandidateKind::Literal);
+        let has_real_zh = cands
+            .iter()
+            .any(|c| c.kind != CandidateKind::Literal && c.text.chars().any(is_phrase_char));
         let lower = raw.to_ascii_lowercase();
         let upper_intent = raw.chars().any(|c| c.is_ascii_uppercase());
         let identifier = self.en.decode_identifier(raw);
@@ -2504,11 +2677,15 @@ mod tests {
     /// 钉选：同层内置顶并持久化；屏蔽：候选消失、单字拒屏蔽（微信式候选管理）。
     #[test]
     fn pin_and_ban_manage_candidates() {
-        let mut s = session(Mode::Pinyin);
+        let mut dict = Dictionary::embedded();
+        dict.insert("gong'si", "公私", 500);
+        dict.insert("gong'si", "共思", 400);
+        let dict = Arc::new(dict);
+        let mut s = Session::with_mode(dict.clone(), Mode::Pinyin);
         type_str(&mut s, "gongsi");
         let comp = s.composition().clone();
-        assert_ne!(comp.candidates[0].text, "公是", "预设首选不是公是");
-        // 钉选一个当前可见的候选（菜单只能对可见候选操作）
+        assert_eq!(comp.candidates[0].text, "公司");
+        // 钉选一个同层可见候选（菜单只能对可见候选操作）
         let pinned = comp.candidates[1].text.clone();
         s.pin_candidate(&pinned);
         assert_eq!(
@@ -2518,8 +2695,8 @@ mod tests {
             s.composition().candidates.iter().take(3).map(|c| &c.text).collect::<Vec<_>>()
         );
 
-        // 屏蔽另一个可见词：从候选消失
-        let banned = s.composition().candidates[2].text.clone();
+        // 屏蔽另一个可见多字词：从候选消失
+        let banned = comp.candidates[2].text.clone();
         assert!(s.ban_candidate(&banned));
         assert!(
             !s.composition().candidates.iter().any(|c| c.text == banned),
@@ -2532,10 +2709,10 @@ mod tests {
         let tsv = s.user_model().export_tsv();
         assert!(tsv.contains("@pin\t"), "{tsv}");
         assert!(tsv.contains(&format!("@ban\t{banned}")), "{tsv}");
-        let mut s2 = session(Mode::Pinyin);
+        let mut s2 = Session::with_mode(dict.clone(), Mode::Pinyin);
         s2.pin_candidate(&pinned);
         s2.ban_candidate(&banned);
-        let mut fresh = session(Mode::Pinyin);
+        let mut fresh = Session::with_mode(dict, Mode::Pinyin);
         fresh.import_backup(&s2.export_backup(), false);
         type_str(&mut fresh, "gongsi");
         assert_eq!(fresh.composition().candidates[0].text, pinned, "导入后钉选仍生效");
@@ -3104,6 +3281,96 @@ mod tests {
             cands.iter().any(|c| c.text == "输入法"),
             "补全候选「输入法」应保留: {cands:?}"
         );
+    }
+
+    /// 中英混合句/词（含汉字 + 拉丁片段）不该被判成 english_like（空格必须正常选词上屏），
+    /// 而独立纯 ASCII 词（github/wifi）与英文前缀（proj）保持英文串行为。
+    #[test]
+    fn mixed_latin_sentence_is_not_english_like_and_does_not_block_english() {
+        let mut dict = Dictionary::embedded();
+        let (mixed, report) = liana_dict::import::parse_tsv(concat!(
+            "Wi-Fi\twifi\t20000\n",
+            "GitHub\tgithub\t6000\n",
+            "Pro\tpro\t6000\n",
+            "Lightning\tlightning\t2500\n",
+            "B 站\tbzhan\t5000\n",
+        ));
+        assert_eq!(report.skipped, 0);
+        dict.merge(&mixed);
+        let mut s = Session::with_mode(Arc::new(dict), Mode::Pinyin);
+
+        // 含汉字的中英混合句：首选中英混排，且 english_like 为 false
+        type_str(&mut s, "wodewifi");
+        assert_eq!(s.composition().candidates[0].text, "我的Wi-Fi");
+        assert!(!s.english_like(), "含汉字混合句不应按纯英文串直出");
+
+        // 含汉字的混合词（B 站）：english_like 为 false
+        s.clear();
+        type_str(&mut s, "bzhan");
+        assert_eq!(s.composition().candidates[0].text, "B 站");
+        assert!(!s.english_like());
+
+        // 独立纯 ASCII 拉丁词（github）：仍判 english_like，确保 github.com 续打不被句号打断
+        s.clear();
+        type_str(&mut s, "github");
+        assert!(s.english_like());
+        assert!(s.feed('.'), "github 后按 . 应能续打网址");
+
+        // 精确英文词 light 不被 Lightning 前缀抢占
+        s.clear();
+        type_str(&mut s, "light");
+        assert_eq!(s.composition().candidates[0].text, "light");
+
+        // 英文前缀 proj 不被 Pro 词条阻断英文补全
+        s.clear();
+        type_str(&mut s, "proj");
+        assert!(
+            s.composition().candidates.iter().any(|c| c.text == "project"),
+            "proj 应仍能补全 project: {:?}",
+            s.composition().candidates
+        );
+    }
+
+    #[test]
+    fn predictions_combine_user_dict_and_lm_and_chain() {
+        let mut dict = Dictionary::new();
+        dict.insert("ren'gong", "人工", 10_000);
+        dict.insert("ren'gong'zhi'neng", "人工智能", 50_000);
+        dict.insert("ren'gong'ke'fu", "人工客服", 12_000);
+        dict.insert("zhi'neng", "智能", 40_000);
+        dict.insert("shi'dai", "时代", 30_000);
+        dict.insert("jin'tian", "今天", 80_000);
+        dict.insert("tian'qi", "天气", 60_000);
+        dict.set_collocations(Some(Arc::new(liana_dict::lm::Collocations::build([
+            ("智能时代".to_string(), 16.0),
+            ("今天天气".to_string(), 16.2),
+        ]))));
+        dict.compact();
+
+        let mut s = Session::with_mode(Arc::new(dict), Mode::Pinyin);
+        // 1) 上屏「人工」→ 词典扩展词联想「智能」「客服」
+        s.commit_external("人工");
+        let preds = s.predictions(5);
+        assert_eq!(preds[0].text, "智能", "{preds:?}");
+        assert!(preds.iter().any(|c| c.text == "客服"), "{preds:?}");
+
+        // 2) 链式联想：选中「智能」→ LMC2 搭配模型继续联想「时代」
+        s.commit_prediction("智能");
+        let chained = s.predictions(5);
+        assert_eq!(chained[0].text, "时代", "{chained:?}");
+
+        // 3) 用户个人二元组优先于默认词典/模型
+        s.commit_external("今天");
+        s.commit_external("客服");
+        s.commit_external("今天");
+        let user_preds = s.predictions(5);
+        assert_eq!(user_preds[0].text, "客服", "用户个人二元组应排第一: {user_preds:?}");
+        assert!(user_preds.iter().any(|c| c.text == "天气"), "{user_preds:?}");
+
+        // 4) 屏蔽词不出现在联想里
+        assert!(s.ban_candidate("客服"));
+        let after_ban = s.predictions(5);
+        assert!(!after_ban.iter().any(|c| c.text == "客服"), "{after_ban:?}");
     }
 }
 

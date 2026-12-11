@@ -13,6 +13,7 @@
 //! - 分：`(搭配分 - VALUE_BASE) × 10` 量化到 0～255。
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::DictError;
 
@@ -24,14 +25,120 @@ const BLOCK: usize = 128;
 /// 量化基准：octagram 里低于 8 分的搭配不起作用（与解码器的阈值一致）。
 const VALUE_BASE: f32 = 8.0;
 
+#[cfg(all(unix, target_pointer_width = "64"))]
+struct MmapRegion {
+    ptr: *mut std::ffi::c_void,
+    len: usize,
+}
+
+#[cfg(all(unix, target_pointer_width = "64"))]
+// 只读私有映射，映射期内不可变，跨线程共享读完全安全。
+unsafe impl Send for MmapRegion {}
+#[cfg(all(unix, target_pointer_width = "64"))]
+unsafe impl Sync for MmapRegion {}
+
+#[cfg(all(unix, target_pointer_width = "64"))]
+impl Drop for MmapRegion {
+    fn drop(&mut self) {
+        if self.len > 0 && !self.ptr.is_null() {
+            unsafe {
+                munmap(self.ptr, self.len);
+            }
+        }
+    }
+}
+
+#[cfg(all(unix, target_pointer_width = "64"))]
+unsafe extern "C" {
+    fn mmap(
+        addr: *mut std::ffi::c_void,
+        len: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: i64,
+    ) -> *mut std::ffi::c_void;
+    fn munmap(addr: *mut std::ffi::c_void, len: usize) -> i32;
+}
+
+#[cfg(all(unix, target_pointer_width = "64"))]
+fn mmap_readonly(path: &Path) -> std::io::Result<MmapRegion> {
+    use std::os::unix::io::AsRawFd;
+    const PROT_READ: i32 = 1;
+    const MAP_PRIVATE: i32 = 2;
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len() as usize;
+    if len == 0 {
+        return Ok(MmapRegion {
+            ptr: std::ptr::null_mut(),
+            len: 0,
+        });
+    }
+    let ptr = unsafe {
+        mmap(
+            std::ptr::null_mut(),
+            len,
+            PROT_READ,
+            MAP_PRIVATE,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    if ptr == usize::MAX as *mut std::ffi::c_void {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(MmapRegion { ptr, len })
+}
+
+enum LmBacking {
+    Owned(Vec<u8>),
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    Mmap(MmapRegion),
+}
+
+impl Default for LmBacking {
+    fn default() -> Self {
+        Self::Owned(Vec::new())
+    }
+}
+
+impl std::fmt::Debug for LmBacking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Owned(v) => write!(f, "Owned({} bytes)", v.len()),
+            #[cfg(all(unix, target_pointer_width = "64"))]
+            Self::Mmap(m) => write!(f, "Mmap({} bytes)", m.len),
+        }
+    }
+}
+
+impl LmBacking {
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(v) => v.as_slice(),
+            #[cfg(all(unix, target_pointer_width = "64"))]
+            Self::Mmap(m) => {
+                if m.len == 0 || m.ptr.is_null() {
+                    &[]
+                } else {
+                    unsafe { std::slice::from_raw_parts(m.ptr as *const u8, m.len) }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Collocations {
     index: HashMap<char, u16>,
     chars: Vec<char>,
     count: usize,
-    /// (块首键, 块在 data 里的偏移)
-    blocks: Vec<(u64, u32)>,
-    data: Vec<u8>,
+    blocks_offset: usize,
+    blocks_count: usize,
+    data_offset: usize,
+    data_len: usize,
+    backing: LmBacking,
 }
 
 impl Collocations {
@@ -60,7 +167,7 @@ impl Collocations {
             .collect();
         pairs.sort_unstable_by_key(|p| p.0);
         pairs.dedup_by_key(|p| p.0);
-        let mut blocks = Vec::with_capacity(pairs.len() / BLOCK + 1);
+        let mut blocks: Vec<(u64, u32)> = Vec::with_capacity(pairs.len() / BLOCK + 1);
         let mut data = Vec::with_capacity(pairs.len() * 4);
         for chunk in pairs.chunks(BLOCK) {
             blocks.push((chunk[0].0, data.len() as u32));
@@ -71,12 +178,33 @@ impl Collocations {
                 prev = key;
             }
         }
+        let mut buf = Vec::with_capacity(
+            24 + chars.len() * 4 + blocks.len() * 12 + data.len(),
+        );
+        buf.extend_from_slice(MAGIC);
+        buf.extend_from_slice(&(chars.len() as u32).to_le_bytes());
+        for c in &chars {
+            buf.extend_from_slice(&(*c as u32).to_le_bytes());
+        }
+        buf.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+        let blocks_offset = buf.len();
+        for &(first, offset) in &blocks {
+            buf.extend_from_slice(&first.to_le_bytes());
+            buf.extend_from_slice(&offset.to_le_bytes());
+        }
+        buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        let data_offset = buf.len();
+        buf.extend_from_slice(&data);
         Self {
             index,
             chars,
             count: pairs.len(),
-            blocks,
-            data,
+            blocks_offset,
+            blocks_count: blocks.len(),
+            data_offset,
+            data_len: data.len(),
+            backing: LmBacking::Owned(buf),
         }
     }
 
@@ -88,20 +216,38 @@ impl Collocations {
         self.count == 0
     }
 
+    #[inline]
+    fn block_at(&self, i: usize) -> (u64, u32) {
+        let off = self.blocks_offset + i * 12;
+        let b = &self.backing.as_slice()[off..off + 12];
+        (
+            u64::from_le_bytes(b[..8].try_into().unwrap()),
+            u32::from_le_bytes(b[8..12].try_into().unwrap()),
+        )
+    }
+
+    #[inline]
+    fn data_slice(&self) -> &[u8] {
+        &self.backing.as_slice()[self.data_offset..self.data_offset + self.data_len]
+    }
+
     /// 展开全部片段，用于离线剪枝/统计。分数已还原为原始搭配分。
     pub fn entries(&self) -> Vec<(String, f32)> {
         let mut out = Vec::with_capacity(self.count);
-        for (b, &(first, start)) in self.blocks.iter().enumerate() {
-            let end = self
-                .blocks
-                .get(b + 1)
-                .map_or(self.data.len(), |(_, o)| *o as usize);
+        let data = self.data_slice();
+        for b in 0..self.blocks_count {
+            let (first, start) = self.block_at(b);
+            let end = if b + 1 < self.blocks_count {
+                self.block_at(b + 1).1 as usize
+            } else {
+                data.len()
+            };
             let mut pos = start as usize;
             let mut cur = first;
             while pos < end {
-                let Some((delta, used)) = read_varint(&self.data[pos..end]) else { break };
+                let Some((delta, used)) = read_varint(&data[pos..end]) else { break };
                 pos += used;
-                let Some(value) = self.data.get(pos).copied() else { break };
+                let Some(value) = data.get(pos).copied() else { break };
                 pos += 1;
                 cur = cur.wrapping_add(delta);
                 if let Some(text) = self.unpack(cur) {
@@ -130,24 +276,36 @@ impl Collocations {
 
     /// 某个片段的搭配分。
     pub fn get(&self, chars: &[char]) -> Option<f32> {
+        if self.blocks_count == 0 {
+            return None;
+        }
         let key = pack(&self.index, chars)?;
         // 最后一个块首键 ≤ key 的块
-        let b = self
-            .blocks
-            .partition_point(|(first, _)| *first <= key)
-            .checked_sub(1)?;
-        let (first, start) = self.blocks[b];
-        let end = self
-            .blocks
-            .get(b + 1)
-            .map_or(self.data.len(), |(_, o)| *o as usize);
+        let mut lo = 0usize;
+        let mut hi = self.blocks_count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.block_at(mid).0 <= key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let b = lo.checked_sub(1)?;
+        let (first, start) = self.block_at(b);
+        let data = self.data_slice();
+        let end = if b + 1 < self.blocks_count {
+            self.block_at(b + 1).1 as usize
+        } else {
+            data.len()
+        };
         let mut pos = start as usize;
         let mut cur = first;
         while pos < end {
-            let (delta, used) = read_varint(&self.data[pos..end])?;
+            let (delta, used) = read_varint(&data[pos..end])?;
             pos += used;
             cur += delta;
-            let value = *self.data.get(pos)?;
+            let value = *data.get(pos)?;
             pos += 1;
             if cur == key {
                 return Some(dequantize(value));
@@ -199,27 +357,163 @@ impl Collocations {
         total
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            24 + self.chars.len() * 4 + self.blocks.len() * 12 + self.data.len(),
-        );
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&(self.chars.len() as u32).to_le_bytes());
-        for c in &self.chars {
-            out.extend_from_slice(&(*c as u32).to_le_bytes());
+    /// 联想词预测（基于 LMC2 按键升序块索引的 O(log B) 范围扫描）：
+    /// 以 `context` 末尾 2 字（优先）或末尾 1 字为前缀，提取搭配分最高的 1～2 字自然接续。
+    pub fn predict_next(&self, context: &str, limit: usize) -> Vec<(String, f32)> {
+        if self.blocks_count == 0 || limit == 0 {
+            return Vec::new();
         }
-        out.extend_from_slice(&(self.count as u32).to_le_bytes());
-        out.extend_from_slice(&(self.blocks.len() as u32).to_le_bytes());
-        for (first, offset) in &self.blocks {
-            out.extend_from_slice(&first.to_le_bytes());
-            out.extend_from_slice(&offset.to_le_bytes());
+        let tail: Vec<char> = context
+            .chars()
+            .rev()
+            .take(2)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if tail.is_empty() {
+            return Vec::new();
         }
-        out.extend_from_slice(&(self.data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&self.data);
+        let mut scores: HashMap<String, f32> = HashMap::new();
+        let mask = (1u64 << SLOT_BITS) - 1;
+
+        // 扫描 [min_key, max_key] 区间，提取从第 `prefix_len` 个字开始的接续文本
+        let mut scan_prefix = |prefix: &[char], bonus_offset: f32, max_scan: usize| -> usize {
+            let prefix_len = prefix.len();
+            if prefix_len == 0 || prefix_len >= MAX_KEY_CHARS {
+                return scores.len();
+            }
+            let Some(base_key) = pack(&self.index, prefix) else {
+                return scores.len();
+            };
+            let rest_bits = SLOT_BITS * (MAX_KEY_CHARS - prefix_len) as u32;
+            let min_key = base_key | (1u64 << (rest_bits - SLOT_BITS));
+            let max_key = base_key | ((1u64 << rest_bits) - 1);
+
+            // 找到最后一个块首键 <= min_key 的块（或块 0）
+            let mut lo = 0usize;
+            let mut hi = self.blocks_count;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if self.block_at(mid).0 <= min_key {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let start_block = lo.saturating_sub(1);
+            let data = self.data_slice();
+            let mut scanned = 0usize;
+            'blocks: for b in start_block..self.blocks_count {
+                let (first, start) = self.block_at(b);
+                if first > max_key {
+                    break;
+                }
+                let end = if b + 1 < self.blocks_count {
+                    self.block_at(b + 1).1 as usize
+                } else {
+                    data.len()
+                };
+                let mut pos = start as usize;
+                let mut cur = first;
+                while pos < end {
+                    let Some((delta, used)) = read_varint(&data[pos..end]) else {
+                        break;
+                    };
+                    pos += used;
+                    cur = cur.wrapping_add(delta);
+                    let Some(val) = data.get(pos).copied() else {
+                        break;
+                    };
+                    pos += 1;
+                    if cur < min_key {
+                        continue;
+                    }
+                    if cur > max_key {
+                        break 'blocks;
+                    }
+                    scanned += 1;
+                    if scanned > max_scan {
+                        break 'blocks;
+                    }
+                    let mut suffix = String::new();
+                    let mut valid = true;
+                    for i in prefix_len..MAX_KEY_CHARS {
+                        let shift = SLOT_BITS * (MAX_KEY_CHARS - 1 - i) as u32;
+                        let slot = ((cur >> shift) & mask) as usize;
+                        if slot == 0 {
+                            break;
+                        }
+                        match self.chars.get(slot - 1) {
+                            Some(&ch) => suffix.push(ch),
+                            None => {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                    if valid && !suffix.is_empty() {
+                        let s = dequantize(val) + bonus_offset;
+                        let entry = scores.entry(suffix).or_insert(f32::NEG_INFINITY);
+                        if s > *entry {
+                            *entry = s;
+                        }
+                    }
+                }
+            }
+            scores.len()
+        };
+
+        // 优先用 2 字上下文（全量扫描该 2 字前缀区间，避免截断后半段 Unicode 汉字）
+        let mut found = 0usize;
+        if tail.len() == 2 {
+            found = scan_prefix(&tail, 1.5, 65_536);
+        }
+        // 仅当上下文只有 1 个字（或 2 字上下文几乎无命中）时才退回 1 字上下文，
+        // 避免如「人工」退回「工」串出无关的「工作」「工具」
+        if tail.len() == 1 || found < limit {
+            scan_prefix(&tail[tail.len() - 1..], 0.0, 20_000);
+        }
+
+        let mut out: Vec<(String, f32)> = scores.into_iter().collect();
+        out.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
         out
     }
 
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let slice = self.backing.as_slice();
+        if !slice.is_empty() {
+            return slice.to_vec();
+        }
+        let mut out = Vec::with_capacity(24);
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    /// 直接以只读 mmap 打开 LMC2 文件（64 位 Unix 下文件页零拷贝、零脏内存，
+    /// 避免 iOS 键盘扩展与桌面端启动时双倍堆峰值）；其他平台回退到 `std::fs::read`。
+    pub fn from_file(path: &Path) -> Result<Self, DictError> {
+        #[cfg(all(unix, target_pointer_width = "64"))]
+        {
+            if let Ok(region) = mmap_readonly(path) {
+                return Self::from_backing(LmBacking::Mmap(region));
+            }
+        }
+        let bytes = std::fs::read(path).map_err(|_| DictError::Truncated)?;
+        Self::from_backing(LmBacking::Owned(bytes))
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, DictError> {
+        Self::from_backing(LmBacking::Owned(bytes.to_vec()))
+    }
+
+    fn from_backing(backing: LmBacking) -> Result<Self, DictError> {
+        let bytes = backing.as_slice();
         if bytes.len() < 20 || &bytes[..4] != MAGIC {
             return Err(DictError::BadMagic);
         }
@@ -237,30 +531,26 @@ impl Collocations {
             chars.push(char::from_u32(u32_of(take(4)?)).ok_or(DictError::InvalidUtf8)?);
         }
         let count = u32_of(take(4)?) as usize;
-        let n_blocks = u32_of(take(4)?) as usize;
-        let block_bytes = take(n_blocks.checked_mul(12).ok_or(DictError::Overflow)?)?;
-        let blocks = block_bytes
-            .chunks_exact(12)
-            .map(|c| {
-                (
-                    u64::from_le_bytes(c[..8].try_into().unwrap()),
-                    u32_of(&c[8..]),
-                )
-            })
-            .collect();
+        let blocks_count = u32_of(take(4)?) as usize;
+        let blocks_bytes_len = blocks_count.checked_mul(12).ok_or(DictError::Overflow)?;
+        let blocks_slice = take(blocks_bytes_len)?;
+        let blocks_offset = blocks_slice.as_ptr() as usize - bytes.as_ptr() as usize;
         let data_len = u32_of(take(4)?) as usize;
-        let data = take(data_len)?.to_vec();
-        let index = chars
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (*c, i as u16))
-            .collect();
+        let data_slice = take(data_len)?;
+        let data_offset = data_slice.as_ptr() as usize - bytes.as_ptr() as usize;
+        let mut index = HashMap::with_capacity(chars.len());
+        for (i, c) in chars.iter().enumerate() {
+            index.insert(*c, i as u16);
+        }
         Ok(Self {
             index,
             chars,
             count,
-            blocks,
-            data,
+            blocks_offset,
+            blocks_count,
+            data_offset,
+            data_len,
+            backing,
         })
     }
 }
@@ -353,5 +643,51 @@ mod tests {
             assert_eq!(lm.get(&chars), Some(dequantize(quantize(*v))), "{s}");
         }
         assert_eq!(lm.get(&[base[0], base[0]]), None);
+    }
+
+    #[test]
+    fn from_file_mmap_matches_from_bytes() {
+        let lm = Collocations::build([
+            ("什么时候".to_string(), 14.5),
+            ("时候到".to_string(), 15.65),
+            ("候到".to_string(), 11.0),
+            ("回复你".to_string(), 15.85),
+        ]);
+        let bytes = lm.to_bytes();
+        let path = std::env::temp_dir().join(format!(
+            "liana-lm-mmap-test-{}.lm",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        let mapped = Collocations::from_file(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mapped.len(), lm.len());
+        assert_eq!(mapped.to_bytes(), bytes);
+        assert_eq!(
+            mapped.junction("什么时候", "到的", 8.0),
+            lm.junction("什么时候", "到的", 8.0)
+        );
+        assert_eq!(
+            mapped.junction("尽快回复", "你", 8.0),
+            lm.junction("尽快回复", "你", 8.0)
+        );
+    }
+
+    #[test]
+    fn predict_next_finds_collocation_continuations() {
+        let lm = Collocations::build([
+            ("今天天".to_string(), 14.0),
+            ("今天天气".to_string(), 16.5),
+            ("今天下午".to_string(), 15.2),
+            ("今天晚上".to_string(), 14.8),
+            ("天真".to_string(), 12.0),
+            ("明天见".to_string(), 15.0),
+        ]);
+        let preds = lm.predict_next("今天", 10);
+        let texts: Vec<&str> = preds.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(texts[0], "天气", "{preds:?}");
+        assert!(texts.contains(&"下午"), "{preds:?}");
+        assert!(texts.contains(&"晚上"), "{preds:?}");
+        assert!(!texts.contains(&"见"), "不应串到明天: {preds:?}");
     }
 }

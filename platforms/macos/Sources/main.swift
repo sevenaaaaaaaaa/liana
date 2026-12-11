@@ -310,13 +310,30 @@ if installArgs.count > 1 {
         exit(0)
 
     case "--engine-query":
-        // 开发用：走和输入法相同的加载路径（base.ifd + base.lm + dicts/ 词包），打印每串按键的前 5 个候选
+        // 开发用：走和输入法相同的加载路径（base.ifd + base.lm + dicts/ 词包），打印每串按键的前 8 个候选与总数
+        let sharedEngine = LianaEngine(mode: "pinyin")
+        if let st = sharedEngine.dictStats() {
+            print("[词库统计] keys=\(st.keys) entries=\(st.entries) hasLm=\(st.hasLm) lmEntries=\(st.lmEntries)")
+        }
         for keys in installArgs.dropFirst(2) {
-            let engine = LianaEngine(mode: "pinyin")
+            sharedEngine.clear()
             let started = Date()
-            for ch in keys { _ = engine.feed(ch) }
-            let top = engine.composition.candidates.prefix(5).map(\.text).joined(separator: " / ")
-            print("\(keys)（\(Int(Date().timeIntervalSince(started) * 1000))ms）: \(top)")
+            for ch in keys { _ = sharedEngine.feed(ch) }
+            let cands = sharedEngine.composition.candidates
+            let top = cands.prefix(8).map(\.text).joined(separator: " / ")
+            print("\(keys)（\(Int(Date().timeIntervalSince(started) * 1000))ms，共\(cands.count)条）: \(top)")
+        }
+        exit(0)
+
+    case "--engine-predict":
+        // 开发用：测试上屏后联想词（每个词用独立上下文会话，避免串联干扰）
+        for word in installArgs.dropFirst(2) {
+            let predEngine = LianaEngine(mode: "pinyin")
+            predEngine.recordCommit(word)
+            let started = Date()
+            let preds = predEngine.predictions(limit: 9).map(\.text).joined(separator: " / ")
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            print("上屏「\(word)」（\(ms)ms）→ 联想: \(preds)")
         }
         exit(0)
 

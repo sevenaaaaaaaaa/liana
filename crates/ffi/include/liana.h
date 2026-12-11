@@ -25,9 +25,22 @@ LianaSession *liana_new(const char *mode);
 /* 使用外部 IFD1 词典文件创建会话；失败时回退内置词典。 */
 LianaSession *liana_new_with_dict(const char *mode, const char *dict_path);
 
-/* 基础词库 + 词包目录（目录里的 *.tsv / *.txt：一行一个词，可选「词\t拼音\t词频」，
- * 没写拼音的自动注音）。进程内共享同一份词库；任一参数为 NULL 时跳过该层。 */
+/* 基础词库 + 词包目录（支持 *.tsv / *.txt / *.dict.yaml / *.yaml / *.scel / *.ifd；
+ * 没写拼音的词表自动注音）。进程内共享同一份词库；任一参数为 NULL 时跳过该层。 */
 LianaSession *liana_new_with_layers(const char *mode, const char *dict_path, const char *layers_dir);
+
+/* 强制刷新共享词库缓存并热替换当前会话词典（词库启停/导入后立即生效，无需重启输入法）。
+ * 返回重载后的词典词条总数；失败返回 -1。 */
+int32_t liana_reload_dict(LianaSession *session, const char *dict_path, const char *layers_dir);
+
+/* 当前会话词典统计 JSON：{"keys":...,"entries":...,"hasLm":true/false,"lmEntries":...}。
+ * 返回值由调用方用 liana_free_string 释放。 */
+char *liana_dict_stats_json(LianaSession *session);
+
+/* 导入/校验外部词库（支持 .scel / .dict.yaml / .yaml / .tsv / .txt / .ifd）并输出标准 TSV
+ * 到 dest_tsv_path（传入 NULL 时仅校验不落盘）。返回 JSON 导入报告
+ * {"total":...,"imported":...,"skipped":...,"errors":[...]}，由调用方释放。 */
+char *liana_import_dict_file(const char *src_path, const char *dest_tsv_path, const char *base_dict_path);
 
 /* 把第 index 个候选提到第一位（同层内换位，不改学习记录；前端本机模型重排长句用）。返回 1 表示换了位置。 */
 int32_t liana_promote(LianaSession *session, uint32_t index);
@@ -46,6 +59,9 @@ int32_t liana_pause_rerank_ready(LianaSession *session);
 int32_t liana_pause_rerank(LianaSession *session);
 
 void liana_free(LianaSession *session);
+
+/* 释放进程级词典与重排模型缓存（供移动端内存警告时回收；存活会话不受影响）。 */
+void liana_clear_caches(void);
 
 /* 输入一个字符（UTF-8，单个码点）。返回 1 表示被接受。 */
 int32_t liana_feed(LianaSession *session, const char *utf8_char);
@@ -88,6 +104,11 @@ int32_t liana_traditional(LianaSession *session);
  * 无 "reading" 的 comment 是标签（短语、表情名等），应始终显示。
  */
 char *liana_composition_json(LianaSession *session);
+
+/* 上屏后的离线联想词 JSON 数组（格式与 composition.candidates 一致）。
+ * 融合个人二元组 + 词典扩展词 + LMC2 字级搭配模型；无联想时返回 "[]"。
+ * 返回值由调用方用 liana_free_string 释放。 */
+char *liana_predictions_json(LianaSession *session, uint32_t limit);
 
 /* 选择候选上屏，返回提交文本；索引越界返回 NULL。 */
 char *liana_select(LianaSession *session, uint32_t index);

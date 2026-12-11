@@ -81,7 +81,7 @@ for abi in $ABIS; do
         arm64-v8a)    triple=aarch64-linux-android24;   cargo_target=aarch64-linux-android ;;
         armeabi-v7a)  triple=armv7a-linux-androideabi24; cargo_target=armv7-linux-androideabi ;;
         x86_64)       triple=x86_64-linux-android24;    cargo_target=x86_64-linux-android ;;
-        *) echo "未知 ABI：$abi（支持 arm64-v8a / armeabi-v7a / x86_64）" >&2; exit 1 ;;
+        *) echo "未知 ABI：${abi}（支持 arm64-v8a / armeabi-v7a / x86_64）" >&2; exit 1 ;;
     esac
     static_lib="$ROOT/target/$cargo_target/release/libliana_ffi.a"
     [[ -f "$static_lib" ]] || { echo "缺少 $static_lib" >&2; exit 1; }

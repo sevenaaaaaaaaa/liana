@@ -37,6 +37,12 @@ final class LianaInputController: IMKInputController {
     private static let voicePunctLabels = ["原样", "。", "，", "！", "？"]
     private weak var currentClient: IMKTextInput?
     private var page = 0
+    /// 当前高亮的候选全局下标（↑/↓/Tab 移动，空格上屏当前高亮项）。
+    private var selectedIndex = 0
+    /// 上屏后的离线联想词（非空且无组合态时展示）。
+    private var predictionCandidates: [Candidate] = []
+    /// 联想词高亮下标：nil = 待选态（不劫持空格/回车/数字）；按 ↓/Tab 后激活。
+    private var predictionSelectedIndex: Int? = nil
     private var shiftArmed = false
     private var shiftUsed = false
     private var openDoubleQuote = true
@@ -87,6 +93,11 @@ final class LianaInputController: IMKInputController {
         let live = activeController?.engine.exportUserModel() ?? ""
         let tsv = live.isEmpty ? EncryptedStore.shared.userModelTsv : live
         return (tsv, PetLinkWindow.macDeviceID())
+    }
+
+    /// 供设置中心读取当前活跃会话的真实词库统计。
+    static func liveDictStats() -> DictStats? {
+        activeController?.engine.dictStats()
     }
 
     /// 桌宠与菜单的跨实例动作走通知；只有活跃会话响应。
@@ -147,6 +158,38 @@ final class LianaInputController: IMKInputController {
             forName: .evolutionToggled, object: nil, queue: .main
         ) { [weak self] _ in
             self?.syncEvolutionContext()
+        }
+        // 词库管理器启停词包或导入新词库：所有存活会话立刻热重载，无需重启输入法
+        NotificationCenter.default.addObserver(
+            forName: .lianaDictChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            _ = self.engine.reloadDictionary()
+            if Self.activeController === self, let client = self.currentClient, self.engine.hasComposition {
+                self.update(client)
+            }
+        }
+        // 目标语言候选开关变更：同步到所有会话
+        NotificationCenter.default.addObserver(
+            forName: .lianaTargetLanguageChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.engine.applyTargetLanguage()
+            if Self.activeController === self, let client = self.currentClient, self.engine.hasComposition {
+                self.update(client)
+            }
+        }
+        // 候选每页数量 / 联想词开关变更：即时生效
+        NotificationCenter.default.addObserver(
+            forName: .lianaCandidatePrefsChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, Self.activeController === self else { return }
+            if !CandidatePreferences.predictionsEnabled && !self.predictionCandidates.isEmpty {
+                self.clearPredictions(hideWindow: true)
+            } else if let client = self.currentClient, self.engine.hasComposition {
+                self.page = self.selectedIndex / CandidateWindowController.pageSize
+                self.update(client)
+            }
         }
     }
 
@@ -1246,6 +1289,13 @@ final class LianaInputController: IMKInputController {
             stats.recordEnter()  // 回车键：同上
         }
 
+        // 上屏后的联想态按键处理（仅在无组合态且有联想词时生效）
+        if !engine.hasComposition, engine.mode != "emoji", !predictionCandidates.isEmpty {
+            if handlePredictionKey(event, keyCode: keyCode, flags: flags, client: client) {
+                return true
+            }
+        }
+
         switch keyCode {
         case 53: // Esc
             if voice.isListening || voiceSettledSource != nil {
@@ -1258,6 +1308,8 @@ final class LianaInputController: IMKInputController {
             }
             guard engine.hasComposition else { return false }
             engine.clear()
+            selectedIndex = 0
+            page = 0
             window.hide()
             update(client)
             return true
@@ -1270,7 +1322,7 @@ final class LianaInputController: IMKInputController {
             let keys = engine.composition.raw.count
             if let raw = engine.commitRaw() {
                 stats.recordCommit(chars: raw.count, keys: keys)
-                commit(raw, client: client)
+                commit(raw, client: client, triggerPredictions: false)
             }
             return true
         case 51: // Delete
@@ -1281,8 +1333,11 @@ final class LianaInputController: IMKInputController {
             }
             guard engine.hasComposition else { return false }
             _ = engine.backspace()
+            selectedIndex = 0
+            page = 0
             update(client)
-            return true        case 49: // Space
+            return true
+        case 49: // Space
             if (voice.isListening || voiceSettledSource != nil), !engine.hasComposition,
                commitVoiceSelection(index: 0, client: client) {
                 return true
@@ -1293,46 +1348,79 @@ final class LianaInputController: IMKInputController {
                 let keys = engine.composition.raw.count
                 if let raw = engine.commitRaw() {
                     stats.recordCommit(chars: raw.count, keys: keys)
-                    commit(raw + " ", client: client)
+                    commit(raw + " ", client: client, triggerPredictions: false)
                 }
                 return true
             }
-            select(index: page * CandidateWindowController.pageSize, client: client)
+            let total = currentCandidateCount()
+            let pick = total > 0 ? min(max(0, selectedIndex), total - 1) : 0
+            select(index: pick, client: client)
             return true
         default:
             break
         }
 
         if engine.hasComposition || engine.mode == "emoji" {
-            let pageCount = max(1, Int(ceil(Double(currentCandidateCount()) / Double(CandidateWindowController.pageSize))))
+            let total = currentCandidateCount()
+            let sizePerPage = CandidateWindowController.pageSize
+            let pageCount = max(1, Int(ceil(Double(total) / Double(sizePerPage))))
             let englishLike = engine.hasComposition && engine.composition.englishLike == true
             switch keyCode {
-            case 123, 116: // ← / PageUp
+            case 125: // ↓ 下一候选
+                if total > 0 {
+                    selectedIndex = min(total - 1, selectedIndex + 1)
+                    page = selectedIndex / sizePerPage
+                    update(client)
+                }
+                return true
+            case 126: // ↑ 上一候选
+                if total > 0 {
+                    selectedIndex = max(0, selectedIndex - 1)
+                    page = selectedIndex / sizePerPage
+                    update(client)
+                }
+                return true
+            case 48: // Tab / Shift+Tab 切换候选高亮
+                if total > 0 {
+                    if flags.contains(.shift) {
+                        selectedIndex = selectedIndex > 0 ? selectedIndex - 1 : total - 1
+                    } else {
+                        selectedIndex = (selectedIndex + 1) % total
+                    }
+                    page = selectedIndex / sizePerPage
+                    update(client)
+                }
+                return true
+            case 123, 116: // ← / PageUp 上一页
                 page = max(0, page - 1)
+                selectedIndex = page * sizePerPage
                 update(client)
                 return true
-            case 124, 121: // → / PageDown
+            case 124, 121: // → / PageDown 下一页
                 page = min(pageCount - 1, page + 1)
+                selectedIndex = page * sizePerPage
                 update(client)
                 return true
             case 27: // -
                 // 英文串 / 网址里的 - 是内容（my-site.com），不翻页
                 if englishLike { break }
                 page = max(0, page - 1)
+                selectedIndex = page * sizePerPage
                 update(client)
                 return true
             case 24: // =
                 if englishLike { break }
                 page = min(pageCount - 1, page + 1)
+                selectedIndex = page * sizePerPage
                 update(client)
                 return true
             default:
                 break
             }
-            if let chars = event.charactersIgnoringModifiers, let n = Int(chars), (1...9).contains(n) {
+            if let chars = event.charactersIgnoringModifiers, let n = Int(chars), (1...sizePerPage).contains(n) {
                 // 英文串里数字是内容（v1.2），不再当候选编号
                 if engine.composition.englishLike != true {
-                    select(index: page * CandidateWindowController.pageSize + n - 1, client: client)
+                    select(index: page * sizePerPage + n - 1, client: client)
                     return true
                 }
             }
@@ -1424,8 +1512,10 @@ final class LianaInputController: IMKInputController {
             }
         }
         if accepted {
+            clearPredictions(hideWindow: false)
             stats.recordKeys(fed)
             page = 0
+            selectedIndex = 0
             update(client)
             return true
         }
@@ -1481,14 +1571,16 @@ final class LianaInputController: IMKInputController {
                 persistUserModel()
             }
         }
-        window.hide()
+        clearPredictions(hideWindow: true)
     }
 
     override func deactivateServer(_ sender: Any!) {
         invalidateAppCache()
         stopListeningAndVoiceState()
         voiceMarked = false
-        window.hide()
+        clearPredictions(hideWindow: true)
+        selectedIndex = 0
+        page = 0
         engine.clear()
         urlMode = false
         // 会话结束：截断发呆计时，避免跨应用间隙被误计
@@ -1523,6 +1615,8 @@ final class LianaInputController: IMKInputController {
         invalidateAppCache()
         Self.activeController = self
         page = 0
+        selectedIndex = 0
+        clearPredictions(hideWindow: false)
         syncEvolutionContext()
         restoreModeForApp()
         refreshPetModeLabel()
@@ -1649,6 +1743,7 @@ final class LianaInputController: IMKInputController {
 
     private func select(index: Int, client: IMKTextInput) {
         let keys = engine.composition.raw.count
+        let isEmoji = engine.mode == "emoji"
         guard let text = engine.select(index) else {
             NSSound.beep()
             if let reaction = PetKeyObserver.shared.noteSelectFailed() { PetWindowController.shared.keyReaction(reaction) }
@@ -1656,7 +1751,7 @@ final class LianaInputController: IMKInputController {
         }
         noteEvolutionSelection(index: index)
         stats.recordCommit(chars: text.count, keys: keys)
-        commit(text, client: client)
+        commit(text, client: client, triggerPredictions: !isEmoji)
     }
 
     /// 组合中遇到功能键：先把当前候选落屏，再把按键交还给应用。
@@ -1674,17 +1769,184 @@ final class LianaInputController: IMKInputController {
             PetWindowController.shared.react(.commit)
         }
         page = 0
+        selectedIndex = 0
+        clearPredictions(hideWindow: false)
         update(client)
     }
 
-    private func commit(_ text: String, client: IMKTextInput) {
+    private func commit(_ text: String, client: IMKTextInput, triggerPredictions: Bool = true) {
         client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         recordModeSignal(strong: false)
         persistUserModel()
         PetWindowController.shared.react(.commit)
         PetKeyObserver.shared.noteCommit()
         page = 0
+        selectedIndex = 0
+        clearPredictions(hideWindow: false)
         update(client)
+        if triggerPredictions && !engine.hasComposition {
+            showPredictions(client: client)
+        }
+    }
+
+    // MARK: - 上屏后无干扰链式联想词
+
+    private func clearPredictions(hideWindow: Bool) {
+        let had = !predictionCandidates.isEmpty
+        predictionCandidates = []
+        predictionSelectedIndex = nil
+        if hideWindow && had && !engine.hasComposition && !voice.isListening && voiceSettledSource == nil {
+            window.hide()
+        }
+    }
+
+    private func showPredictions(client: IMKTextInput) {
+        guard CandidatePreferences.predictionsEnabled,
+              !engine.hasComposition,
+              !voice.isListening, voiceSettledSource == nil,
+              let mode = LianaMode(rawValue: engine.mode), mode.isChinese
+        else { return }
+        let preds = engine.predictions(limit: CandidateWindowController.pageSize)
+        guard !preds.isEmpty else { return }
+        predictionCandidates = preds
+        predictionSelectedIndex = nil
+        presentPredictions(client: client)
+    }
+
+    private func presentPredictions(client: IMKTextInput) {
+        guard !predictionCandidates.isEmpty else { return }
+        let caret = caretRect(client)
+        window.present(
+            candidates: predictionCandidates,
+            page: 0,
+            selectedOffset: predictionSelectedIndex,
+            badge: "联想",
+            near: caret
+        ) { [weak self, weak client] index in
+            guard let self, let client else { return }
+            self.selectPrediction(index: index, client: client)
+        } onContext: { [weak self] index, point in
+            self?.showPredictionMenu(index: index, screenPoint: point)
+        }
+    }
+
+    /// 联想态按键分发：默认待选态（predictionSelectedIndex == nil）不劫持空格/回车/退格/标点/字母；
+    /// 按 ↓ 或 Tab 激活高亮后可用方向键/Tab 移选、空格/回车/数字上屏，选完自动链式刷新下一轮联想。
+    private func handlePredictionKey(_ event: NSEvent, keyCode: UInt16, flags: NSEvent.ModifierFlags, client: IMKTextInput) -> Bool {
+        let count = predictionCandidates.count
+        guard count > 0 else { return false }
+
+        // Esc：随时关闭联想窗
+        if keyCode == 53 {
+            clearPredictions(hideWindow: true)
+            return true
+        }
+
+        // ↓ 或 Tab：进入/后移高亮
+        if keyCode == 125 || (keyCode == 48 && !flags.contains(.shift)) {
+            if let cur = predictionSelectedIndex {
+                predictionSelectedIndex = (cur + 1) % count
+            } else {
+                predictionSelectedIndex = 0
+            }
+            presentPredictions(client: client)
+            return true
+        }
+
+        // 已进入高亮态时的方向键 / Shift+Tab / 空格 / 回车 / 数字键
+        if let cur = predictionSelectedIndex {
+            switch keyCode {
+            case 126, 123: // ↑ / ←
+                predictionSelectedIndex = cur > 0 ? cur - 1 : count - 1
+                presentPredictions(client: client)
+                return true
+            case 124: // →
+                predictionSelectedIndex = (cur + 1) % count
+                presentPredictions(client: client)
+                return true
+            case 48 where flags.contains(.shift): // Shift+Tab
+                predictionSelectedIndex = cur > 0 ? cur - 1 : count - 1
+                presentPredictions(client: client)
+                return true
+            case 49, 36, 76: // Space / Return 上屏当前高亮联想词
+                selectPrediction(index: cur, client: client)
+                return true
+            default:
+                break
+            }
+            if let chars = event.charactersIgnoringModifiers, let n = Int(chars), (1...count).contains(n) {
+                selectPrediction(index: n - 1, client: client)
+                return true
+            }
+            // 其他任意键（字母/退格/标点）：清除联想并照常交给正常输入流
+            clearPredictions(hideWindow: true)
+            return false
+        }
+
+        // 待选态（未高亮）：仅在用户显式开启「联想词数字直选」时用 1..N 选词；否则全部放行！
+        if CandidatePreferences.predictionDigitSelect,
+           !flags.contains(.shift),
+           let chars = event.charactersIgnoringModifiers, let n = Int(chars), (1...count).contains(n) {
+            selectPrediction(index: n - 1, client: client)
+            return true
+        }
+
+        // 其余按键（空格、回车、退格、标点、数字、字母等）：关闭联想窗，零阻滞直通
+        clearPredictions(hideWindow: true)
+        return false
+    }
+
+    private func selectPrediction(index: Int, client: IMKTextInput) {
+        guard index >= 0 && index < predictionCandidates.count else { return }
+        let text = predictionCandidates[index].text
+        predictionCandidates = []
+        predictionSelectedIndex = nil
+        engine.recordCommit(text)
+        client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        stats.recordCommit(chars: text.count, keys: 0)
+        recordModeSignal(strong: false)
+        persistUserModel()
+        PetWindowController.shared.react(.commit)
+        PetKeyObserver.shared.noteCommit()
+        // 链式联想：继续预测下一个自然接续词
+        let next = engine.predictions(limit: CandidateWindowController.pageSize)
+        if !next.isEmpty {
+            predictionCandidates = next
+            predictionSelectedIndex = nil
+            presentPredictions(client: client)
+        } else {
+            window.hide()
+        }
+    }
+
+    private func showPredictionMenu(index: Int, screenPoint: NSPoint) {
+        guard index >= 0 && index < predictionCandidates.count else { return }
+        let text = predictionCandidates[index].text
+        guard text.count >= 2 else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let ban = NSMenuItem(title: "不再联想「\(text)」", action: #selector(banPredictionFromMenu(_:)), keyEquivalent: "")
+        ban.target = self
+        ban.representedObject = text
+        ban.isEnabled = true
+        menu.items = [ban]
+        menu.popUp(positioning: nil, at: screenPoint, in: nil)
+    }
+
+    @objc private func banPredictionFromMenu(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        _ = engine.banCandidate(text)
+        if let client = currentClient {
+            let refreshed = engine.predictions(limit: CandidateWindowController.pageSize)
+            if refreshed.isEmpty {
+                clearPredictions(hideWindow: true)
+            } else {
+                predictionCandidates = refreshed
+                predictionSelectedIndex = nil
+                presentPredictions(client: client)
+            }
+        }
+        PetWindowController.shared.showToast("已屏蔽联想「\(text)」", duration: 2)
     }
 
     /// 用户词落盘：导出 + 合并是 O(词表大小)（2.5 MB 词表约 200 ms），
@@ -1884,7 +2146,22 @@ final class LianaInputController: IMKInputController {
                 containing: NSPoint(x: caret.midX, y: caret.midY)
             )
         }
-        window.present(candidates: comp.candidates, page: page, near: caret) { [weak self, weak client] index in
+        let total = comp.candidates.count
+        let sizePerPage = CandidateWindowController.pageSize
+        if total > 0 {
+            selectedIndex = min(max(0, selectedIndex), total - 1)
+            page = selectedIndex / sizePerPage
+        } else {
+            selectedIndex = 0
+            page = 0
+        }
+        let selectedOffset = total > 0 ? (selectedIndex - page * sizePerPage) : 0
+        window.present(
+            candidates: comp.candidates,
+            page: page,
+            selectedOffset: selectedOffset,
+            near: caret
+        ) { [weak self, weak client] index in
             guard let self, let client else { return }
             self.select(index: index, client: client)
         } onContext: { [weak self] index, point in

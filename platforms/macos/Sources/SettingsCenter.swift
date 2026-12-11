@@ -914,9 +914,12 @@ struct ShortcutRow: View {
 
 struct InputPage: View {
     @ObservedObject var model: SettingsModel
+    @State private var dictStats: DictStats? = nil
+    @State private var importFeedback: String? = nil
+    @State private var importSucceeded = true
 
     var body: some View {
-        SettingsPage(section: .input, subtitle: "输入方案、标点与中英切换习惯。改动立即生效，无需重启。") {
+        SettingsPage(section: .input, subtitle: "输入方案、候选与联想、词库与中英切换习惯。改动立即生效，无需重启。") {
             SettingsGroup("输入方案") {
                 SettingsPickerRow(title: "默认输入模式", selection: model.binding({ model.currentMode }, { mode in
                     UserDefaults.standard.set(mode.rawValue, forKey: "LianaMode")
@@ -938,15 +941,40 @@ struct InputPage: View {
                     })
                 )
             }
-            SettingsGroup("候选") {
+            SettingsGroup("候选与联想") {
+                SettingsPickerRow(
+                    title: "每页候选数",
+                    selection: model.binding({ CandidatePreferences.pageSize }, { CandidatePreferences.pageSize = $0 })
+                ) {
+                    ForEach(5...9, id: \.self) { count in
+                        Text("\(count) 个").tag(count)
+                    }
+                }
                 SettingsPickerRow(title: "拼音提示", selection: model.binding({ ReadingDisplay.current }, { ReadingDisplay.current = $0 })) {
                     ForEach(ReadingDisplay.allCases, id: \.self) { option in
                         Text(option.title).tag(option)
                     }
                 }
-                Text("「仅纠错时显示」：模糊音、纠错、简拼（如 wdmz → wo de ming zi）时才在候选下标出拼音，打得和读音一致就不显示")
+                Text("「仅纠错时显示」：模糊音、纠错、简拼（如 wdmz → wo de ming zi）时才在候选下标出拼音，打得和读音一致就不显示；候选窗支持 ↑ / ↓ / Tab 切换高亮项")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                ToggleRow(
+                    title: "上屏后显示联想词",
+                    detail: "融合个人习惯、词库扩展与离线搭配模型；按 ↓ / Tab 或点击选词，绝不打断正常打字与空格",
+                    isOn: model.binding({ CandidatePreferences.predictionsEnabled }, { CandidatePreferences.predictionsEnabled = $0 })
+                )
+                if CandidatePreferences.predictionsEnabled {
+                    ToggleRow(
+                        title: "联想词允许数字键直选",
+                        detail: "关闭时待选态不拦截数字键，避免打「今天10点」误触；按 ↓ / Tab 激活后仍可用数字选词",
+                        isOn: model.binding({ CandidatePreferences.predictionDigitSelect }, { CandidatePreferences.predictionDigitSelect = $0 })
+                    )
+                }
+                ToggleRow(
+                    title: "中文候选栏附带英文词义",
+                    detail: "打中文时在候选末尾追加对应英文词（标有 EN 标签），关闭后保持纯中文候选",
+                    isOn: model.binding({ CandidatePreferences.targetLanguageEnglish }, { CandidatePreferences.targetLanguageEnglish = $0 })
+                )
             }
             SettingsGroup("标点") {
                 ToggleRow(
@@ -964,17 +992,126 @@ struct InputPage: View {
                     isOn: model.binding({ AppModeMemory.shared.isEnabled }, { AppModeMemory.shared.isEnabled = $0 })
                 )
             }
-            SettingsGroup("词库") {
-                LabeledContent("内置词库") {
-                    Text("20 万词条 · 语料词频校准")
-                        .foregroundStyle(.secondary)
+            SettingsGroup("词库管理") {
+                LabeledContent("当前词库状态") {
+                    if let stats = dictStats {
+                        let lmPart = stats.hasLm ? " · 搭配模型 \(DictManager.formatCount(stats.lmEntries)) 条" : ""
+                        Text("\(DictManager.formatCount(stats.entries)) 词条 · \(DictManager.formatCount(stats.keys)) 音节键\(lmPart)")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("正在读取词库统计…")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                HStack {
-                    Text("词典与用户数据目录")
+                HStack(spacing: 8) {
+                    Text("导入外部词库")
                     Spacer()
+                    Button("导入词库…") {
+                        DictManager.shared.presentImportPanel { fileName, report in
+                            guard let report else { return }
+                            if report.imported > 0 {
+                                importSucceeded = true
+                                let skippedText = report.skipped > 0 ? "，跳过 \(report.skipped) 条" : ""
+                                importFeedback = "已导入「\(fileName)」：新增 \(report.imported) 条词条\(skippedText)，已热重载生效"
+                            } else {
+                                importSucceeded = false
+                                let reason = report.errors.first ?? "未解析到有效词条"
+                                importFeedback = "导入「\(fileName)」失败：\(reason)"
+                            }
+                            refreshDictStats()
+                            model.touch()
+                        }
+                    }
+                    .lianaGlassButton()
                     Button("在访达中打开") { LianaActions.openDataFolder() }
                         .lianaGlassButton()
                 }
+                Text("支持搜狗细胞词库（.scel）、Rime 词库（.dict.yaml / .yaml）、TSV / 纯词表（.tsv / .txt，缺拼音自动注音）及 .ifd，导入后立即生效无需重启")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                if let feedback = importFeedback {
+                    Text(feedback)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(importSucceeded ? LianaDesign.pine : .red)
+                }
+            }
+            SettingsGroup("官方领域词包") {
+                let availablePacks = DictManager.officialPacks.filter { DictManager.shared.isPackAvailable($0) }
+                if availablePacks.isEmpty {
+                    Text("未在应用资源目录检测到可选领域词包，可重新安装完整版或直接导入自定义词库。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(availablePacks) { pack in
+                        ToggleRow(
+                            title: pack.title,
+                            detail: pack.detail,
+                            isOn: model.binding({ DictManager.shared.isPackEnabled(pack) }, { on in
+                                DictManager.shared.setPackEnabled(pack, on)
+                                refreshDictStats()
+                            })
+                        )
+                    }
+                }
+            }
+            SettingsGroup("已装词库") {
+                let items = DictManager.shared.userDicts()
+                if items.isEmpty {
+                    Text("尚未导入自定义词库。点击上方「导入词库…」可接入搜狗 .scel、Rime .dict.yaml 或自定义词表。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(items) { item in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(item.displayName)
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text(item.formatLabel)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                                }
+                                Text("\(item.fileName) · \(DictManager.formatBytes(item.sizeBytes))")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: model.binding({ item.enabled }, { on in
+                                DictManager.shared.setUserDictEnabled(item, on)
+                                refreshDictStats()
+                            }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            if !item.isAutoGenerated {
+                                Button(role: .destructive) {
+                                    DictManager.shared.removeUserDict(item)
+                                    refreshDictStats()
+                                    model.touch()
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("删除该词库")
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            refreshDictStats()
+        }
+    }
+
+    private func refreshDictStats() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let stats = DictManager.shared.currentStats()
+            DispatchQueue.main.async {
+                self.dictStats = stats
             }
         }
     }

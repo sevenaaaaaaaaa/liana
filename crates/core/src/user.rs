@@ -205,6 +205,24 @@ impl UserModel {
             .unwrap_or(0)
     }
 
+    /// 联想词（用户个人二元组）：返回 `prev` 之后最常接续的词，按次数降序。
+    pub fn next_words(&self, prev: &str, limit: usize) -> Vec<(&str, u32)> {
+        if prev.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let Some(nexts) = self.pairs.get(prev) else {
+            return Vec::new();
+        };
+        let mut hits: Vec<(&str, u32)> = nexts
+            .iter()
+            .filter(|(w, c)| !w.is_empty() && **c > 0)
+            .map(|(w, c)| (w.as_str(), *c))
+            .collect();
+        hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        hits.truncate(limit);
+        hits
+    }
+
     pub fn pair_len(&self) -> usize {
         self.pair_len
     }

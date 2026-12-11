@@ -4,11 +4,13 @@ import QuartzCore
 /// 候选窗：无激活面板 + Liquid Glass 背景（macOS 26+），旧系统回退 NSVisualEffectView。
 /// 支持皮肤包（ThemeStore）：颜色/圆角/字号来自激活皮肤，缺省回落系统语义色。
 final class CandidateWindowController {
-    static let pageSize = 9
+    static var pageSize: Int { CandidatePreferences.pageSize }
 
     private let panel: NSPanel
     private var background: NSView
     private let row = NSStackView()
+    private let badgeContainer = NSView()
+    private let badgeLabel = NSTextField(labelWithString: "")
     private let pageLabel = NSTextField(labelWithString: "")
     /// 候选格复用池：每个按键都重建 9 个 NSTextField 太贵（~0.2-0.5ms），
     /// 同一页尺寸固定，格子只换内容不换视图。
@@ -46,6 +48,18 @@ final class CandidateWindowController {
         row.spacing = 4
         row.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         row.autoresizingMask = [.width, .height]
+
+        badgeContainer.wantsLayer = true
+        badgeContainer.layer?.cornerRadius = 6
+        badgeLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        badgeContainer.addSubview(badgeLabel)
+        NSLayoutConstraint.activate([
+            badgeLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 6),
+            badgeLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -6),
+            badgeLabel.topAnchor.constraint(equalTo: badgeContainer.topAnchor, constant: 3),
+            badgeLabel.bottomAnchor.constraint(equalTo: badgeContainer.bottomAnchor, constant: -3),
+        ])
 
         background = Self.makeBackground(initialTheme.current)
         applyBackground()
@@ -126,7 +140,10 @@ final class CandidateWindowController {
     }
 
     /// 更新内容并定位在光标下方；没有候选时自动隐藏。
-    func present(candidates: [Candidate], page newPage: Int, near lineRect: NSRect?, onPick: @escaping (Int) -> Void, onContext: ((Int, NSPoint) -> Void)? = nil) {
+    /// - Parameters:
+    ///   - selectedOffset: 当前页内的高亮偏移（0..<pageSize）；传 `nil` 表示待选态（如上屏后联想词，不高亮首项）。
+    ///   - badge: 可选左侧胶囊标签（如「联想」）。
+    func present(candidates: [Candidate], page newPage: Int, selectedOffset: Int? = 0, badge: String? = nil, near lineRect: NSRect?, onPick: @escaping (Int) -> Void, onContext: ((Int, NSPoint) -> Void)? = nil) {
         self.onPick = onPick
         self.onContext = onContext
         let total = candidates.count
@@ -134,10 +151,11 @@ final class CandidateWindowController {
             hide()
             return
         }
-        let pageCount = max(1, Int(ceil(Double(total) / Double(Self.pageSize))))
+        let sizePerPage = Self.pageSize
+        let pageCount = max(1, Int(ceil(Double(total) / Double(sizePerPage))))
         page = min(max(0, newPage), pageCount - 1)
-        let start = page * Self.pageSize
-        let slice = Array(candidates[start..<min(start + Self.pageSize, total)])
+        let start = page * sizePerPage
+        let slice = Array(candidates[start..<min(start + sizePerPage, total)])
 
         row.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let side = theme.current
@@ -145,6 +163,12 @@ final class CandidateWindowController {
             // 皮肤 / 明暗切换：颜色烘在 CandidateCell 的 init 里，整池重建
             cellPool.removeAll()
             poolSide = side
+        }
+        if let badge, !badge.isEmpty {
+            badgeLabel.stringValue = badge
+            badgeLabel.textColor = side.comment ?? .secondaryLabelColor
+            badgeContainer.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+            row.addArrangedSubview(badgeContainer)
         }
         for (offset, candidate) in slice.enumerated() {
             let cell: CandidateCell
@@ -155,7 +179,8 @@ final class CandidateWindowController {
                 cellPool.append(created)
                 cell = created
             }
-            cell.configure(candidate, isFirst: offset == 0)
+            let isSelected = selectedOffset == offset
+            cell.configure(candidate, isFirst: isSelected)
             cell.onClick = { [weak self] in
                 self?.onPick?(start + offset)
             }
@@ -164,6 +189,8 @@ final class CandidateWindowController {
                 cell.onContext = { [weak self] point in
                     self?.onContext?(index, point)
                 }
+            } else {
+                cell.onContext = nil
             }
             row.addArrangedSubview(cell)
         }

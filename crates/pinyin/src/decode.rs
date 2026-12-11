@@ -220,10 +220,19 @@ impl Layout {
     }
 }
 
-/// 音节段。`syl == None` 表示尾部未输完的部分（不参与解码，提交时保留）。
+/// 切分段类型：标准拼音音节 / 词典拉丁片段 / 尾部未输完残余。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SegKind {
+    Syllable,
+    Latin,
+    Tail,
+}
+
+/// 音节或拉丁段。`syl == None`（`SegKind::Tail`）表示尾部未输完的部分（不参与解码，提交时保留）。
 #[derive(Clone, Debug)]
 struct Seg {
     syl: Option<String>,
+    kind: SegKind,
     /// 归一化字符序列中的区间终点（起点即上一段的终点）
     end: usize,
     /// 纠错代价：0 = 精确拼写；>0 = 模糊音 / 编辑距离纠错（每个代价扣 FUZZY_PENALTY）
@@ -242,6 +251,8 @@ struct Hyp {
     matched: usize,
     /// 旁路（未成词、原样保留）的音节数
     garbage: usize,
+    /// 是否包含词典拉丁片段（含拉丁片段的混合短句不算「纯单字拼装」）
+    has_latin: bool,
     text: String,
     pinyin: Vec<String>,
     /// 搭配加分之和（已计入 score；整句换算到候选尺度时单独加回）
@@ -288,7 +299,7 @@ impl PinyinDecoder {
         let orig = &orig[..limit];
         let raw: String = input
             .chars()
-            .filter(|c| c.is_ascii_alphabetic() || *c == ';')
+            .filter(|c| c.is_ascii_alphanumeric() || *c == ';')
             .collect();
 
         // 分隔符是用户的硬指令：`xi'an` 的 `'` 表示「这里必须切」。
@@ -350,7 +361,7 @@ impl PinyinDecoder {
             cache.insert(syl.to_string(), v);
             v
         };
-        let mut priors: Vec<f64> = paths
+        let priors: Vec<f64> = paths
             .iter()
             .map(|p| {
                 let syls: Vec<f64> = p
@@ -383,6 +394,19 @@ impl PinyinDecoder {
             .map(|(idx, _, _)| *idx)
             .collect();
         ranked.sort_by(|a, b| a.2.total_cmp(&b.2).then(b.1.cmp(&a.1)));
+        // 含拉丁片段的精确路径（零模糊代价）词频先验常低于几十条同覆盖模糊路径
+        // （如 `chaupan` 里 `[cha, upan]` vs `chau→cha/chu + pan`），必须保进候选窗口。
+        for (idx, _, _) in ranked
+            .iter()
+            .filter(|(idx, _, c)| {
+                *c == 0.0 && paths[*idx].iter().any(|s| s.kind == SegKind::Latin)
+            })
+            .take(8)
+        {
+            if !chosen.contains(idx) {
+                chosen.push(*idx);
+            }
+        }
         for (idx, _, _) in ranked.iter().filter(|(_, _, c)| *c > 0.0).take(8) {
             if !chosen.contains(idx) {
                 chosen.push(*idx);
@@ -432,12 +456,14 @@ impl PinyinDecoder {
                 );
                 // 各路径的最佳读法留档：整句候选不只有最佳路径的读法，
                 // 「候选里有没有正确读法」是任何重排的上限（水杉评测结论）。
-                if rank < ALTERNATE_PATHS {
+                let exact_latin = path_fuzzy == 0.0
+                    && usable.iter().any(|s| s.kind == SegKind::Latin);
+                if rank < ALTERNATE_PATHS || exact_latin {
                     per_path.push((rank, consumed, cover.0, usable.len(), path_fuzzy, h.clone()));
                 }
                 let better = best
                     .as_ref()
-                    .is_none_or(|(cur_rank, cur, cur_consumed, _, cur_fuzzy)| {
+                    .is_none_or(|(_cur_rank, cur, cur_consumed, _, cur_fuzzy)| {
                         cover.0
                             > cur[0].score - cur_fuzzy * FUZZY_PENALTY
                                 + COVERAGE_BONUS * *cur_consumed as f64
@@ -451,21 +477,56 @@ impl PinyinDecoder {
         let full_cover = best
             .as_ref()
             .is_some_and(|(_, _, consumed, _, _)| *consumed >= orig.len());
-        if let Some((best_rank, hyps, consumed, syls, path_fuzzy)) = best {
+        let mut best_exact_whole_word = false;
+        let mut best_syls = 0usize;
+        let mut best_cover_score = f64::NEG_INFINITY;
+        if let Some((_best_rank, hyps, consumed, syls, path_fuzzy)) = best {
             let kind = if syls == 1 {
                 CandidateKind::Char
             } else {
                 CandidateKind::Sentence
             };
-            // 最优整句之外，再给出几条不同的整句（有搭配模型时同音的另一种说法常在这里）；
-            // 只有一个音节时就是单字，不出备选
-            let take = if syls == 1 { 1 } else { MAX_SENTENCES };
-            for (_, hyp) in hyps
+            best_syls = syls;
+            if let Some(h0) = hyps.first() {
+                best_exact_whole_word = path_fuzzy == 0.0 && h0.words == 1 && h0.garbage == 0;
+                best_cover_score =
+                    h0.score - path_fuzzy * FUZZY_PENALTY + COVERAGE_BONUS * consumed as f64;
+            }
+            let best_h0_score = hyps.first().map(|h| h.score).unwrap_or(f64::NEG_INFINITY);
+            let best_h0_lm = hyps.first().map(|h| h.lm).unwrap_or(0.0);
+            let best_h0_prefix: String = hyps
+                .first()
+                .map(|h| {
+                    let n = h.text.chars().count();
+                    h.text.chars().take(n.saturating_sub(1)).collect()
+                })
+                .unwrap_or_default();
+            // 最优整句之外，再给出几条真正有竞争力的不同整句；
+            // 如果最优结果本身就是词典整词（如「中国人」「可以吗」「今天」），不再吐出
+            // 拆词+随机高频尾字的伪整句（「中国任」「可以马」「我们斗」）。
+            let take = if syls == 1 || (best_exact_whole_word && syls <= 4) {
+                1
+            } else {
+                MAX_SENTENCES
+            };
+            for (r, hyp) in hyps
                 .into_iter()
                 .enumerate()
                 .filter(|(r, h)| *r == 0 || h.garbage == 0)
                 .take(take)
             {
+                // 备选句如果只是把最优句末尾换了一个单字且无更强搭配证据、分数显著落后，
+                // 属于「吃饭把/吃饭八」类机械尾字替换噪声，直接过滤。
+                if r > 0 && hyp.text.chars().count() >= 3 {
+                    let n = hyp.text.chars().count();
+                    let pref: String = hyp.text.chars().take(n.saturating_sub(1)).collect();
+                    if pref == best_h0_prefix
+                        && hyp.lm <= best_h0_lm + 0.1
+                        && best_h0_score - hyp.score > 1.2
+                    {
+                        continue;
+                    }
+                }
                 // 旁路音节重罚：避免「词 + 未成词残字」凑出的伪整句（如 专区+du）压过真词；
                 // 路径的模糊代价也计入整句——模糊读音的整句不得压过精确读音的词。
                 // sum_ln 是各词 ln(词频) 之和；每多一个词就多算了一次归一化常数 ln Z，
@@ -478,7 +539,7 @@ impl PinyinDecoder {
                 // 纯单字拼装（每个词都只盖一个音节、无旁路）：虚字两两相邻的搭配
                 // 证据在语料里过强，「实在」会被「是在」压住、「石油」被「是有」打平。
                 // 统一降权后：有真词竞争时真词赢；没有竞争时拼装句同罚、内部次序不变。
-                if syls >= 2 && hyp.words == syls && hyp.garbage == 0 {
+                if syls >= 2 && hyp.words == syls && hyp.garbage == 0 && !hyp.has_latin {
                     score -= SINGLE_CHAR_ASSEMBLY_PENALTY;
                 }
                 let mut c = Candidate::new(hyp.text, consumed, kind, score);
@@ -488,21 +549,33 @@ impl PinyinDecoder {
                 out.push(c);
             }
         }
-                // 其他切分路径的最佳读法：整句候选的多样性决定重排的上限。
-        // 只有最佳路径的读法时，「候选里没有正确答案」的句子任何模型都救不了。
+        // 其他切分路径的最佳读法：只保留真正接近最优路径的备选切分，
+        // 避免「今天 → 进提案」「天气 → 提案其」「候选词 → 后续按此」这类拆碎单音节的垃圾切分。
         {
-            let mut alternates: Vec<&(usize, usize, f64, usize, f64, Hyp)> =
-                per_path.iter().filter(|(rank, _, _, syls, _, h)| {
-                    *rank != best_rank && *syls >= 2 && h.garbage == 0
-                }).collect();
+            let mut alternates: Vec<&(usize, usize, f64, usize, f64, Hyp)> = per_path
+                .iter()
+                .filter(|(rank, _, cover_score, syls, _, h)| {
+                    if *rank == best_rank || *syls < 2 || h.garbage != 0 {
+                        return false;
+                    }
+                    // 最优路径已是精确词典整词且音节较短时，过滤拆得更碎的多词拼装路径
+                    if best_exact_whole_word && *syls > best_syls && h.words > 1 {
+                        return false;
+                    }
+                    // 与最优路径分差过大（> 6.5）的垃圾切分直接淘汰
+                    best_cover_score - *cover_score <= 6.5
+                })
+                .collect();
             alternates.sort_by(|a, b| b.2.total_cmp(&a.2));
-            for (_, consumed, _, syls, path_fuzzy, hyp) in alternates.into_iter().take(ALTERNATE_PATHS - 1) {
+            for (_, consumed, _, syls, path_fuzzy, hyp) in
+                alternates.into_iter().take((ALTERNATE_PATHS - 1).min(4))
+            {
                 let ln_z = self.dict.log_total();
                 let sum_ln = hyp.sum_ln - hyp.words.saturating_sub(1) as f64 * ln_z;
                 let mut score = sum_ln + LEN_BONUS * hyp.matched as f64 + 1.0 + hyp.lm
                     - hyp.garbage as f64 * 30.0
                     - path_fuzzy * FUZZY_PENALTY;
-                if hyp.words == *syls && hyp.garbage == 0 {
+                if hyp.words == *syls && hyp.garbage == 0 && !hyp.has_latin {
                     score -= SINGLE_CHAR_ASSEMBLY_PENALTY;
                 }
                 // 备选读法恒定降权：它们是给神经重排与手动翻页准备的读法，
@@ -536,7 +609,8 @@ impl PinyinDecoder {
         self.push_abbreviation_candidates(chars, orig, full_cover, &mut out);
         self.mark_exact_readings(input, &mut out);
         dedupe_and_sort(&mut out);
-        out.truncate(30);
+        prune_corrected_noise(&mut out, orig.len());
+        out.truncate(120);
         out
     }
 
@@ -554,7 +628,7 @@ impl PinyinDecoder {
             let typed: String = input
                 .chars()
                 .take(c.consumed)
-                .filter(char::is_ascii_alphabetic)
+                .filter(char::is_ascii_alphanumeric)
                 .map(|ch| ch.to_ascii_lowercase())
                 .collect();
             let joined: String = reading.split([' ', '\'']).collect();
@@ -598,18 +672,32 @@ impl PinyinDecoder {
             return true;
         }
         // 音节对齐补全：逐音节完整匹配，打完的字母恰好停在音节边界上。
-        // 只在全拼下做——双拼的按键不是全拼字母，走下面的两键一码核对。
+        // 只在全拼下做——双拼的按键不是全拼字母，走下面的两键一码核对（拉丁段按原字母逐字比对）。
         if self.layout.is_shuangpin() {
-            if typed.len() == syls.len() * 2 {
-                return syls.iter().enumerate().all(|(i, syl)| {
-                    let want = canon_syl(syl);
-                    self.codes
-                        .syllables(&typed[i * 2..i * 2 + 2])
+            let mut pos = 0usize;
+            for syl in &syls {
+                let want = canon_syl(syl);
+                if !is_syllable(want) {
+                    if typed.len() < pos + want.len() || &typed[pos..pos + want.len()] != want {
+                        return false;
+                    }
+                    pos += want.len();
+                } else {
+                    if typed.len() < pos + 2 {
+                        return false;
+                    }
+                    let ok = self
+                        .codes
+                        .syllables(&typed[pos..pos + 2])
                         .iter()
-                        .any(|s| canon_syl(s) == want)
-                });
+                        .any(|s| canon_syl(s) == want);
+                    if !ok {
+                        return false;
+                    }
+                    pos += 2;
+                }
             }
-            return false;
+            return pos == typed.len();
         }
         let tlen = typed.len();
         let mut pos = 0usize;
@@ -744,8 +832,9 @@ impl PinyinDecoder {
                     score -= SYL_MISMATCH_PENALTY;
                 }
             }
+            let is_latin_key = !hit.key.contains('\'') && !is_syllable(hit.key);
             let extends = hit.entry.letters as usize > query.len();
-            if partial_tail && extends {
+            if partial_tail && extends && !is_latin_key {
                 score += COMPLETION_BONUS * consumed as f64;
             }
             // 输入已经完整：更长的「补全词」不该压过同长度候选
@@ -756,7 +845,7 @@ impl PinyinDecoder {
             if single_complete && extends {
                 score -= SINGLE_SYLLABLE_PREFIX_PENALTY;
             }
-            let kind = if hit.entry.syls <= 1 {
+            let kind = if !is_latin_key && hit.entry.syls <= 1 {
                 CandidateKind::Char
             } else {
                 CandidateKind::Word
@@ -799,7 +888,7 @@ impl PinyinDecoder {
     pub fn preedit(&self, input: &str) -> String {
         let (chars, _) = normalize(input);
         match self.layout {
-            Layout::Full => greedy_full(&chars),
+            Layout::Full => greedy_full(&chars, &self.dict),
             Layout::Shuangpin(_) => {
                 let mut s = chunk_decode(&chars, &self.codes);
                 if chars.len() > MAX_INPUT_CHARS {
@@ -813,10 +902,10 @@ impl PinyinDecoder {
     /// 生成切分路径。双拼模式下同时保留「整串按全拼解释」的路径（宽容输入）。
     fn segment(&self, chars: &[char]) -> Vec<Vec<Seg>> {
         let mut paths = match self.layout {
-            Layout::Shuangpin(_) => segment_shuangpin(chars, &self.codes),
+            Layout::Shuangpin(_) => segment_shuangpin(chars, &self.codes, &self.dict),
             Layout::Full => Vec::new(),
         };
-        for p in segment_full(chars) {
+        for p in segment_full(chars, &self.dict) {
             if paths.len() >= MAX_PATHS {
                 break;
             }
@@ -915,6 +1004,10 @@ impl PinyinDecoder {
         // 覆盖输入前缀的词候选
         let mut key = String::new();
         for k in 1..=usable.len().min(MAX_WORD_SYLLABLES) {
+            if k > 1 && (usable[0].kind == SegKind::Latin || usable[k - 1].kind == SegKind::Latin)
+            {
+                break;
+            }
             if k > 1 {
                 key.push('\'');
             }
@@ -922,8 +1015,9 @@ impl PinyinDecoder {
             let consumed = orig[usable[k - 1].end - 1] + 1;
             let display = key.replace('\'', " ");
             let fuzzy_cost: f64 = usable[..k].iter().map(|s| s.fuzzy).sum();
+            let is_latin = k == 1 && usable[0].kind == SegKind::Latin;
             for e in self.dict.lookup(&key) {
-                let kind = if e.syls <= 1 {
+                let kind = if !is_latin && e.syls <= 1 {
                     CandidateKind::Char
                 } else {
                     CandidateKind::Word
@@ -957,6 +1051,10 @@ impl PinyinDecoder {
         for i in 0..n {
             let bases = std::mem::take(&mut dp[i]);
             for k in 1..=MAX_WORD_SYLLABLES.min(n - i) {
+                let edge_latin = segs[i..i + k].iter().any(|s| s.kind == SegKind::Latin);
+                if k > 1 && edge_latin {
+                    continue;
+                }
                 let mut key = String::new();
                 for (j, s) in segs[i..i + k].iter().enumerate() {
                     if j > 0 {
@@ -1011,6 +1109,7 @@ impl PinyinDecoder {
                             words: base.words + 1,
                             matched: base.matched + matched,
                             garbage: base.garbage + usize::from(pass_through),
+                            has_latin: base.has_latin || edge_latin,
                             text: format!("{}{}", base.text, text),
                             pinyin,
                             lm: base.lm + bonus,
@@ -1030,6 +1129,30 @@ fn dedupe_and_sort(out: &mut Vec<Candidate>) {
     out.sort_by(Candidate::rank_cmp);
     let mut seen: HashSet<(String, usize)> = HashSet::new();
     out.retain(|c| seen.insert((c.text.clone(), c.consumed)));
+}
+
+/// 当输入已有精确读音的全覆盖候选（说明用户拼写本身合法且命中真实词/字）时，
+/// 限制纠错/模糊读音的候选数量：最多留 2 条最高分纠错兜底，避免如 `ciku`
+/// 被邻键纠错词（此举/此款/吃苦/词句）占满首屏、挤走正常前缀词和单字。
+fn prune_corrected_noise(out: &mut Vec<Candidate>, full_len: usize) {
+    let has_exact_full = out.iter().any(|c| {
+        c.consumed == full_len
+            && c.kind != CandidateKind::Literal
+            && c.match_quality == MatchQuality::Exact
+    });
+    if !has_exact_full {
+        return;
+    }
+    let mut corrected_kept = 0usize;
+    out.retain(|c| {
+        if c.kind != CandidateKind::Literal && c.match_quality == MatchQuality::Corrected {
+            if corrected_kept >= 2 {
+                return false;
+            }
+            corrected_kept += 1;
+        }
+        true
+    });
 }
 
 /// 词条按音节数分候选类型。
@@ -1066,12 +1189,13 @@ fn covered_syllables(key: &str, query: &str) -> usize {
     n
 }
 
-/// 归一化输入：只保留小写字母与 `;`（微软 ing 键），返回字符序列与「归一化 → 原始」索引。
+/// 归一化输入：保留小写字母、数字（支持 `wifi6`/`5g` 等混合词）与 `;`（微软 ing 键），
+/// 返回字符序列与「归一化 → 原始」索引。
 pub fn normalize(input: &str) -> (Vec<char>, Vec<usize>) {
     let mut chars = Vec::new();
     let mut orig = Vec::new();
     for (i, c) in input.chars().enumerate() {
-        if c.is_ascii_alphabetic() {
+        if c.is_ascii_alphanumeric() {
             chars.push(c.to_ascii_lowercase());
             orig.push(i);
         } else if c == ';' {
@@ -1082,14 +1206,16 @@ pub fn normalize(input: &str) -> (Vec<char>, Vec<usize>) {
     (chars, orig)
 }
 
-fn segment_full(chars: &[char]) -> Vec<Vec<Seg>> {
+fn segment_full(chars: &[char], dict: &Dictionary) -> Vec<Vec<Seg>> {
+    let latin_at = dict.match_latin_positions(chars);
     let mut out: Vec<Vec<Seg>> = Vec::new();
     let mut cur: Vec<Seg> = Vec::new();
     let mut fuzzy_budget: usize = 96; // 纠错尝试总预算，防止长串爆炸
-    go_full(0, chars, &mut cur, &mut out, &mut fuzzy_budget);
+    go_full(0, chars, &latin_at, &mut cur, &mut out, &mut fuzzy_budget);
     fn go_full(
         i: usize,
         chars: &[char],
+        latin_at: &[Vec<usize>],
         cur: &mut Vec<Seg>,
         out: &mut Vec<Vec<Seg>>,
         fuzzy_budget: &mut usize,
@@ -1130,16 +1256,35 @@ fn segment_full(chars: &[char]) -> Vec<Vec<Seg>> {
             for (canon, cost) in alts {
                 if cost > 0.0 {
                     if *fuzzy_budget == 0 {
-                        return;
+                        break;
                     }
                     *fuzzy_budget -= 1;
                 }
                 cur.push(Seg {
                     syl: Some(canon),
+                    kind: SegKind::Syllable,
                     end: i + len,
                     fuzzy: cost,
                 });
-                go_full(i + len, chars, cur, out, fuzzy_budget);
+                go_full(i + len, chars, latin_at, cur, out, fuzzy_budget);
+                cur.pop();
+                if out.len() >= MAX_PATHS {
+                    return;
+                }
+            }
+        }
+        // 拉丁片段：匹配词典里收录的中英混合/英文技术词（如 wifi / app / bzhan / wifi6），
+        // 按长度降序探索，不耗纠错预算。
+        if let Some(lens) = latin_at.get(i) {
+            for &len in lens {
+                let s: String = chars[i..i + len].iter().collect();
+                cur.push(Seg {
+                    syl: Some(s),
+                    kind: SegKind::Latin,
+                    end: i + len,
+                    fuzzy: 0.0,
+                });
+                go_full(i + len, chars, latin_at, cur, out, fuzzy_budget);
                 cur.pop();
                 if out.len() >= MAX_PATHS {
                     return;
@@ -1150,6 +1295,7 @@ fn segment_full(chars: &[char]) -> Vec<Vec<Seg>> {
         if !is_syllable(&rest) && (is_syllable_prefix(&rest) || rest.len() <= MAX_GARBAGE_TAIL) {
             cur.push(Seg {
                 syl: None,
+                kind: SegKind::Tail,
                 end: n,
                 fuzzy: 0.0,
             });
@@ -1312,6 +1458,7 @@ const ED_SWAP_COST: f64 = 0.6;
 const ED_ABSORB_COST: f64 = 0.8;
 const ED_INSERT_COST: f64 = 1.0;
 /// 每条路径允许的编辑操作总数（实验闸门：控制路径爆炸与噪声）。
+#[allow(dead_code)]
 const ED_MAX_OPS: usize = 2;
 /// 每个位置保留的 DP 状态数（beam）。
 const ED_BEAM: usize = 10;
@@ -1346,7 +1493,7 @@ fn segment_editdistance(chars: &[char], max_ops: usize) -> Vec<Vec<Seg>> {
                     continue;
                 }
                 let mut next = segs.clone();
-                next.push(Seg { syl: Some(s), end: i + len, fuzzy: 0.0 });
+                next.push(Seg { syl: Some(s), kind: SegKind::Syllable, end: i + len, fuzzy: 0.0 });
                 beams[i + len].push((*cost, *ops, next));
             }
             if ops >= &max_ops || n - i < 2 {
@@ -1363,6 +1510,7 @@ fn segment_editdistance(chars: &[char], max_ops: usize) -> Vec<Vec<Seg>> {
                 let mut next = segs.clone();
                 next.push(Seg {
                     syl: Some(s),
+                    kind: SegKind::Syllable,
                     end: i + len,
                     fuzzy: ED_SWAP_COST,
                 });
@@ -1391,6 +1539,7 @@ fn segment_editdistance(chars: &[char], max_ops: usize) -> Vec<Vec<Seg>> {
                         let mut next = segs.clone();
                         next.push(Seg {
                             syl: Some(s),
+                            kind: SegKind::Syllable,
                             end: i + len,
                             fuzzy: ED_INSERT_COST * factor,
                         });
@@ -1414,6 +1563,7 @@ fn segment_editdistance(chars: &[char], max_ops: usize) -> Vec<Vec<Seg>> {
                     let mut next = segs.clone();
                     next.push(Seg {
                         syl: Some(s),
+                        kind: SegKind::Syllable,
                         end: i + len,
                         fuzzy: ED_ABSORB_COST * factor,
                     });
@@ -1422,7 +1572,7 @@ fn segment_editdistance(chars: &[char], max_ops: usize) -> Vec<Vec<Seg>> {
             }
         }
     }
-        let mut out: Vec<Vec<Seg>> = std::mem::take(&mut beams[n])
+    let out: Vec<Vec<Seg>> = std::mem::take(&mut beams[n])
         .into_iter()
         .map(|(_, _, segs)| segs)
         .filter(|segs| segs.iter().any(|s| s.fuzzy > 0.0)) // 无编辑的路径交给既有管线
@@ -1432,10 +1582,19 @@ fn segment_editdistance(chars: &[char], max_ops: usize) -> Vec<Vec<Seg>> {
     out
 }
 
-fn segment_shuangpin(chars: &[char], codes: &Codes) -> Vec<Vec<Seg>> {    let mut out: Vec<Vec<Seg>> = Vec::new();
+fn segment_shuangpin(chars: &[char], codes: &Codes, dict: &Dictionary) -> Vec<Vec<Seg>> {
+    let latin_at = dict.match_latin_positions(chars);
+    let mut out: Vec<Vec<Seg>> = Vec::new();
     let mut cur: Vec<Seg> = Vec::new();
-    go_sp(0, chars, codes, &mut cur, &mut out);
-    fn go_sp(i: usize, chars: &[char], codes: &Codes, cur: &mut Vec<Seg>, out: &mut Vec<Vec<Seg>>) {
+    go_sp(0, chars, codes, &latin_at, &mut cur, &mut out);
+    fn go_sp(
+        i: usize,
+        chars: &[char],
+        codes: &Codes,
+        latin_at: &[Vec<usize>],
+        cur: &mut Vec<Seg>,
+        out: &mut Vec<Vec<Seg>>,
+    ) {
         let n = chars.len();
         if out.len() >= MAX_PATHS {
             return;
@@ -1444,15 +1603,38 @@ fn segment_shuangpin(chars: &[char], codes: &Codes) -> Vec<Vec<Seg>> {    let mu
             out.push(cur.clone());
             return;
         }
+        let mut matched_sp = false;
         if i + 2 <= n {
             let code: String = chars[i..i + 2].iter().collect();
-            for syl in codes.syllables(&code).to_vec() {
+            let syls = codes.syllables(&code).to_vec();
+            matched_sp = !syls.is_empty();
+            for syl in syls {
                 cur.push(Seg {
                     syl: Some(syl.to_string()),
+                    kind: SegKind::Syllable,
                     end: i + 2,
                     fuzzy: 0.0,
                 });
-                go_sp(i + 2, chars, codes, cur, out);
+                go_sp(i + 2, chars, codes, latin_at, cur, out);
+                cur.pop();
+                if out.len() >= MAX_PATHS {
+                    return;
+                }
+            }
+        }
+        if let Some(lens) = latin_at.get(i) {
+            for &len in lens {
+                if len < 3 && matched_sp {
+                    continue;
+                }
+                let s: String = chars[i..i + len].iter().collect();
+                cur.push(Seg {
+                    syl: Some(s),
+                    kind: SegKind::Latin,
+                    end: i + len,
+                    fuzzy: 0.0,
+                });
+                go_sp(i + len, chars, codes, latin_at, cur, out);
                 cur.pop();
                 if out.len() >= MAX_PATHS {
                     return;
@@ -1462,6 +1644,7 @@ fn segment_shuangpin(chars: &[char], codes: &Codes) -> Vec<Vec<Seg>> {    let mu
         if n - i == 1 {
             cur.push(Seg {
                 syl: None,
+                kind: SegKind::Tail,
                 end: n,
                 fuzzy: 0.0,
             });
@@ -1472,7 +1655,21 @@ fn segment_shuangpin(chars: &[char], codes: &Codes) -> Vec<Vec<Seg>> {    let mu
     out
 }
 
-fn greedy_full(chars: &[char]) -> String {
+fn starts_with_syllable(chars: &[char]) -> bool {
+    if chars.is_empty() {
+        return false;
+    }
+    for len in (1..=MAX_SYLLABLE_LEN.min(chars.len())).rev() {
+        let s: String = chars[..len].iter().collect();
+        if is_syllable(&s) {
+            return true;
+        }
+    }
+    false
+}
+
+fn greedy_full(chars: &[char], dict: &Dictionary) -> String {
+    let latin_at = dict.match_latin_positions(chars);
     let mut parts: Vec<String> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -1484,15 +1681,25 @@ fn greedy_full(chars: &[char]) -> String {
                 break;
             }
         }
-        match matched {
-            Some((s, len)) => {
-                parts.push(s);
-                i += len;
+        let latin = latin_at.get(i).and_then(|v| v.first().copied());
+        let use_latin = match (matched.as_ref(), latin) {
+            (None, Some(l)) => Some(l),
+            (Some((_, syl_len)), Some(l))
+                if l > *syl_len && !starts_with_syllable(&chars[i + *syl_len..]) =>
+            {
+                Some(l)
             }
-            None => {
-                parts.push(chars[i].to_string());
-                i += 1;
-            }
+            _ => None,
+        };
+        if let Some(len) = use_latin {
+            parts.push(chars[i..i + len].iter().collect());
+            i += len;
+        } else if let Some((s, len)) = matched {
+            parts.push(s);
+            i += len;
+        } else {
+            parts.push(chars[i].to_string());
+            i += 1;
         }
     }
     parts.join(" ")
@@ -1833,7 +2040,46 @@ mod tests {
                 .position(|x| x.text == w)
                 .unwrap_or_else(|| panic!("应包含「{w}」: {c:?}"))
         };
-        assert!(idx("朋友圈") < idx("碰有"), "{c:?}");
+        let pq = idx("朋友圈");
+        if let Some(py) = c.iter().position(|x| x.text == "碰有") {
+            assert!(pq < py, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn single_syllable_keeps_more_than_30_candidates() {
+        let mut dict = Dictionary::new();
+        for i in 0..60u32 {
+            let ch = char::from_u32(0x4E00 + i).unwrap().to_string();
+            dict.insert("yi", &ch, 1000 - i);
+        }
+        let d = PinyinDecoder::new(Arc::new(dict), Layout::Full);
+        let c = d.candidates("yi");
+        assert!(
+            c.len() >= 60,
+            "单音节同音字不应被截断在 30 个: got {}",
+            c.len()
+        );
+    }
+
+    #[test]
+    fn exact_whole_word_suppresses_garbage_tail_sentences() {
+        let mut dict = Dictionary::new();
+        dict.insert("zhong'guo'ren", "中国人", 50_000);
+        dict.insert("zhong'guo", "中国", 100_000);
+        dict.insert("ren", "人", 80_000);
+        dict.insert("ren", "任", 30_000);
+        dict.insert("ren", "认", 25_000);
+        dict.set_collocations(Some(Arc::new(liana_dict::lm::Collocations::build([
+            ("中国任".to_string(), 9.0),
+        ]))));
+        let d = PinyinDecoder::new(Arc::new(dict), Layout::Full);
+        let c = d.candidates("zhongguoren");
+        assert_eq!(c[0].text, "中国人");
+        assert!(
+            !c.iter().any(|x| x.text == "中国任" || x.text == "中国认"),
+            "精确整词下不应吐出拆词尾字噪声: {c:?}"
+        );
     }
 
     #[test]
@@ -1968,5 +2214,77 @@ mod tests {
         let d = PinyinDecoder::new(Arc::new(d), Layout::Full);
         let c = d.candidates("wohenhao");
         assert_eq!(c[0].text, "我很好", "无真词竞争时拼装句仍是首选: {c:?}");
+    }
+
+    /// 词内拉丁片段：中英混合词包（english-mixed.tsv）在连续全拼/双拼中切分与打分。
+    #[test]
+    fn inline_latin_segments_decode_in_chinese_sentences() {
+        let mut dict = Dictionary::new();
+        dict.insert("wo'jia", "我家", 20_000);
+        dict.insert("wo", "我", 1_800_000);
+        dict.insert("jia", "家", 400_000);
+        dict.insert("de", "的", 3_000_000);
+        dict.insert("mi'ma", "密码", 30_000);
+        dict.insert("shi", "是", 1_900_000);
+        dict.insert("yong", "用", 600_000);
+        dict.insert("da'ka", "打卡", 15_000);
+        dict.insert("wo'yao", "我要", 50_000);
+        dict.insert("yi'ge", "一个", 400_000);
+        dict.insert("kan", "看", 800_000);
+        dict.insert("cha", "插", 40_000);
+        dict.insert("cha'pan", "茶盘", 1_000);
+        dict.insert("pan", "盘", 100_000);
+        dict.insert("tao'bao", "淘宝", 20_000);
+        dict.insert("mi'ni", "迷你", 3_237);
+        dict.insert("kuai'di", "快递", 30_000);
+        dict.insert("dao'le", "到了", 50_000);
+        dict.insert("kua", "垮", 2_000);
+        dict.insert("ao", "奥", 5_000);
+        dict.insert("le", "了", 2_000_000);
+        dict.insert("shou'ji", "手机", 80_000);
+        // 模拟 english-mixed.tsv 导入
+        let (mixed, report) = liana_dict::import::parse_tsv(concat!(
+            "Wi-Fi\twifi\t20000\n",
+            "Wi-Fi 6\twifi6\t3000\n",
+            "App\tapp\t20000\n",
+            "PPT\tppt\t9000\n",
+            "B 站\tbzhan\t5000\n",
+            "U 盘\tupan\t6000\n",
+            "5G\t5g\t9000\n",
+            "ID\tid\t7000\n",
+            "Taobao\ttaobao\t5000\n",
+            "Mini\tmini\t3000\n",
+        ));
+        assert_eq!(report.skipped, 0);
+        dict.merge(&mixed);
+        let d = PinyinDecoder::new(Arc::new(dict), Layout::Full);
+
+        let c = d.candidates("wojiadewifimimashi");
+        assert_eq!(c[0].text, "我家的Wi-Fi密码是", "{c:?}");
+        assert_eq!(c[0].consumed, 18);
+        assert_eq!(c[0].match_quality, MatchQuality::Exact);
+        assert_eq!(c[0].comment_role, CommentRole::ExactReading);
+        assert_eq!(d.preedit("wojiadewifimimashi"), "wo jia de wifi mi ma shi");
+
+        assert_eq!(first(&d, "yongappdaka"), "用App打卡");
+        assert_eq!(d.preedit("yongappdaka"), "yong app da ka");
+        assert_eq!(first(&d, "woyaoyigeppt"), "我要一个PPT");
+        assert_eq!(first(&d, "woyongapp"), "我用App");
+        assert_eq!(first(&d, "kanbzhan"), "看B 站");
+        assert_eq!(first(&d, "chaupan"), "插U 盘");
+        assert_eq!(first(&d, "wodewifi6"), "我的Wi-Fi 6");
+        assert_eq!(first(&d, "wode5gshouji"), "我的5G手机");
+
+        // 与合法中文词重码时，高频中文仍稳居首选，拉丁词作备选保留
+        let tb = d.candidates("taobao");
+        assert_eq!(tb[0].text, "淘宝", "{tb:?}");
+        assert!(tb.iter().any(|x| x.text == "Taobao"), "{tb:?}");
+        assert_eq!(first(&d, "mini"), "迷你");
+        // 纯中文句里的 id 子串不得劫持正常切分
+        assert_eq!(first(&d, "kuaididaole"), "快递到了");
+
+        // 双拼里同样能无缝拼出内嵌拉丁词（小鹤：jx=jia）
+        let sp = PinyinDecoder::new(d.dict.clone(), Layout::Shuangpin(Scheme::Flypy));
+        assert_eq!(first(&sp, "wojxdewifi"), "我家的Wi-Fi");
     }
 }

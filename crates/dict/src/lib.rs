@@ -27,16 +27,90 @@ pub struct PrefixHit<'a> {
     pub entry: &'a Entry,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct KeySlot {
+    key_off: u32,
+    key_len: u16,
+    entry_len: u16,
+    entry_off: u32,
+}
+
+#[derive(Debug, Default)]
+struct CompactStore {
+    key_pool: String,
+    slots: Vec<KeySlot>,
+    entries: Vec<Entry>,
+}
+
+impl CompactStore {
+    #[inline]
+    fn key_of(&self, slot: &KeySlot) -> &str {
+        let start = slot.key_off as usize;
+        &self.key_pool[start..start + slot.key_len as usize]
+    }
+
+    #[inline]
+    fn entries_of(&self, slot: &KeySlot) -> &[Entry] {
+        let start = slot.entry_off as usize;
+        &self.entries[start..start + slot.entry_len as usize]
+    }
+
+    #[inline]
+    fn lookup(&self, key: &str) -> &[Entry] {
+        match self.slots.binary_search_by(|s| self.key_of(s).cmp(key)) {
+            Ok(i) => self.entries_of(&self.slots[i]),
+            Err(_) => EMPTY,
+        }
+    }
+
+    #[inline]
+    fn contains_key(&self, key: &str) -> bool {
+        self.slots
+            .binary_search_by(|s| self.key_of(s).cmp(key))
+            .is_ok()
+    }
+}
+
+#[derive(Debug)]
+enum Storage {
+    Mutable(HashMap<String, Vec<Entry>>),
+    Compact(CompactStore),
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Self::Mutable(HashMap::new())
+    }
+}
+
+#[derive(Debug)]
+enum SortedIndex {
+    Compact(Vec<u32>),
+    Mutable(Vec<(Box<str>, Box<str>)>),
+}
+
+#[derive(Debug)]
+enum WordIndex {
+    /// 指向 `CompactStore::entries` 的下标，按 `entry.word` 字典序排列（同词按 freq 降序）。
+    Compact(Vec<u32>),
+    Mutable(Vec<(Box<str>, u32)>),
+}
+
 #[derive(Debug, Default)]
 pub struct Dictionary {
-    map: HashMap<String, Vec<Entry>>,
+    storage: Storage,
     entries: usize,
-    /// (字母串, key)，按字母串排序；首次前缀查询时构建。
-    prefix: OnceLock<Vec<(Box<str>, Box<str>)>>,
-    /// (首字母串, key)，按首字母串排序；简拼查询用。
-    initials: OnceLock<Vec<(Box<str>, Box<str>)>>,
+    /// 按字母串（去撇号）排序的索引；首次前缀查询时构建。
+    prefix: OnceLock<SortedIndex>,
+    /// 按首字母串排序的索引；简拼查询用。
+    initials: OnceLock<SortedIndex>,
+    /// 按词文本排序的索引；联想词前缀查词与词频校验用（惰性构建）。
+    word_index: OnceLock<WordIndex>,
     /// 字 → 拼音音节（取词频最高的读音）；喂食层给营养词派生按键串用。
     char_pinyin: OnceLock<HashMap<char, Box<str>>>,
+    /// 按首字节分桶的拉丁/中英混合词键（非标准拼音音节的单段键，如 `wifi`、`app`、`bzhan`、`wifi6`），
+    /// 桶内按长度降序排列；解码器切分拉丁片段用，词典无拉丁词时为空表。
+    latin_tokens: OnceLock<HashMap<u8, Vec<Box<str>>>>,
     /// ln(全部词频之和)：把词频换算成对数概率的归一化常数（解码器整句打分用）。
     log_total: OnceLock<f64>,
     /// 字级搭配模型（可选）：整句解码按上下文打分；没有时退回纯词频。
@@ -72,6 +146,66 @@ fn initials_of(key: &str) -> String {
     key.split('\'').filter_map(|s| s.chars().next()).collect()
 }
 
+/// 零分配迭代 key 去撇号后的字节（键均为 ASCII 字母/数字/撇号）。
+#[inline]
+fn letters_bytes(key: &str) -> impl Iterator<Item = u8> + '_ {
+    key.bytes().filter(|&b| b != b'\'')
+}
+
+/// 零分配比较两个 key 去撇号后的字典序，并按原 key 破平。
+#[inline]
+fn cmp_without_apos(a: &str, b: &str) -> std::cmp::Ordering {
+    letters_bytes(a).cmp(letters_bytes(b)).then_with(|| a.cmp(b))
+}
+
+/// 零分配比较 key 去撇号后的字节串与查询串。
+#[inline]
+fn cmp_without_apos_str(key: &str, target: &str) -> std::cmp::Ordering {
+    letters_bytes(key).cmp(target.bytes())
+}
+
+/// key 去撇号后是否以 `prefix` 开头（零分配）。
+#[inline]
+fn starts_with_without_apos(key: &str, prefix: &str) -> bool {
+    let mut ki = letters_bytes(key);
+    for pb in prefix.bytes() {
+        if ki.next() != Some(pb) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 零分配迭代 key 的各音节首字符。
+#[inline]
+fn initial_chars(key: &str) -> impl Iterator<Item = char> + '_ {
+    key.split('\'').filter_map(|s| s.chars().next())
+}
+
+/// 零分配比较两个 key 的首字母串字典序，并按原 key 破平。
+#[inline]
+fn cmp_initials(a: &str, b: &str) -> std::cmp::Ordering {
+    initial_chars(a).cmp(initial_chars(b)).then_with(|| a.cmp(b))
+}
+
+/// 零分配比较 key 的首字母串与查询串。
+#[inline]
+fn cmp_initials_str(key: &str, target: &str) -> std::cmp::Ordering {
+    initial_chars(key).cmp(target.chars())
+}
+
+/// key 的首字母串是否以 `prefix` 开头（零分配）。
+#[inline]
+fn starts_with_initials(key: &str, prefix: &str) -> bool {
+    let mut ki = initial_chars(key);
+    for pc in prefix.chars() {
+        if ki.next() != Some(pc) {
+            return false;
+        }
+    }
+    true
+}
+
 /// 混拼匹配：query 的每个字母要么对应「整音节」，要么对应「音节首字母」。
 fn abbrev_match(query: &str, key: &str) -> bool {
     fn go(q: &[u8], rest: &str) -> bool {
@@ -102,36 +236,150 @@ impl Dictionary {
         Self::default()
     }
 
+    fn invalidate_indexes(&mut self) {
+        self.prefix = OnceLock::new();
+        self.initials = OnceLock::new();
+        self.word_index = OnceLock::new();
+        self.char_pinyin = OnceLock::new();
+        self.latin_tokens = OnceLock::new();
+        self.log_total = OnceLock::new();
+    }
+
+    fn ensure_mutable(&mut self) -> &mut HashMap<String, Vec<Entry>> {
+        if matches!(self.storage, Storage::Compact(_)) {
+            let old = std::mem::take(&mut self.storage);
+            if let Storage::Compact(c) = old {
+                let CompactStore {
+                    key_pool,
+                    slots,
+                    entries,
+                } = c;
+                let mut map: HashMap<String, Vec<Entry>> = HashMap::with_capacity(slots.len());
+                let mut entries = entries.into_iter();
+                for slot in &slots {
+                    let start = slot.key_off as usize;
+                    let key = key_pool[start..start + slot.key_len as usize].to_string();
+                    let list: Vec<Entry> = entries.by_ref().take(slot.entry_len as usize).collect();
+                    map.insert(key, list);
+                }
+                self.storage = Storage::Mutable(map);
+            }
+        }
+        match &mut self.storage {
+            Storage::Mutable(m) => m,
+            Storage::Compact(_) => unreachable!(),
+        }
+    }
+
+    /// 把可变词典压成连续紧凑存储（单块 `key_pool` + 排序 `slots` + 连续 `entries`），
+    /// 省掉几十万次零碎堆分配，且 `prefix`/`initials` 索引只需 `Vec<u32>`（约 0.4 MB/索引）。
+    pub fn compact(&mut self) {
+        let Storage::Mutable(map) = &self.storage else {
+            return;
+        };
+        if map.is_empty() {
+            return;
+        }
+        let total_key_bytes: usize = map.keys().map(|k| k.len()).sum();
+        if total_key_bytes > u32::MAX as usize
+            || self.entries > u32::MAX as usize
+            || map.keys().any(|k| k.len() > u16::MAX as usize)
+            || map.values().any(|v| v.len() > u16::MAX as usize)
+        {
+            return;
+        }
+        let old = std::mem::take(&mut self.storage);
+        let Storage::Mutable(map) = old else {
+            unreachable!();
+        };
+        let mut pairs: Vec<(String, Vec<Entry>)> = map.into_iter().collect();
+        pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+
+        let mut key_pool = String::with_capacity(total_key_bytes);
+        let mut slots = Vec::with_capacity(pairs.len());
+        let mut entries = Vec::with_capacity(self.entries);
+        for (key, list) in pairs {
+            if list.is_empty() {
+                continue;
+            }
+            let key_off = key_pool.len() as u32;
+            let key_len = key.len() as u16;
+            key_pool.push_str(&key);
+            let entry_off = entries.len() as u32;
+            let entry_len = list.len() as u16;
+            entries.extend(list);
+            slots.push(KeySlot {
+                key_off,
+                key_len,
+                entry_len,
+                entry_off,
+            });
+        }
+        key_pool.shrink_to_fit();
+        slots.shrink_to_fit();
+        entries.shrink_to_fit();
+        self.storage = Storage::Compact(CompactStore {
+            key_pool,
+            slots,
+            entries,
+        });
+        self.invalidate_indexes();
+    }
+
+    fn for_each_kv<'a>(&'a self, mut f: impl FnMut(&'a str, &'a [Entry])) {
+        match &self.storage {
+            Storage::Mutable(map) => {
+                for (k, v) in map {
+                    f(k.as_str(), v.as_slice());
+                }
+            }
+            Storage::Compact(c) => {
+                for slot in &c.slots {
+                    f(c.key_of(slot), c.entries_of(slot));
+                }
+            }
+        }
+    }
+
     /// 插入或提升词频。key 形如 `ni'hao`。
     pub fn insert(&mut self, key: &str, word: &str, freq: u32) {
         if key.is_empty() || word.is_empty() {
             return;
         }
-        let letters = key.bytes().filter(u8::is_ascii_alphabetic).count() as u16;
+        let letters = key.bytes().filter(u8::is_ascii_alphanumeric).count() as u16;
         let syls = key.split('\'').count() as u16;
         let freq = freq.max(1);
-        let list = self.map.entry(key.to_string()).or_default();
-        if let Some(e) = list.iter_mut().find(|e| e.word == word) {
-            if freq > e.freq {
-                e.freq = freq;
+        let added = {
+            let map = self.ensure_mutable();
+            let list = if let Some(existing) = map.get_mut(key) {
+                existing
+            } else {
+                map.entry(key.to_string()).or_default()
+            };
+            let mut inserted = false;
+            if let Some(e) = list.iter_mut().find(|e| e.word == word) {
+                if freq > e.freq {
+                    e.freq = freq;
+                }
+            } else {
+                list.push(Entry {
+                    word: word.to_string(),
+                    freq,
+                    letters,
+                    syls,
+                });
+                inserted = true;
             }
-        } else {
-            list.push(Entry {
-                word: word.to_string(),
-                freq,
-                letters,
-                syls,
-            });
+            if list.len() > 1 {
+                list.sort_by(|a, b| b.freq.cmp(&a.freq).then_with(|| a.word.cmp(&b.word)));
+            }
+            inserted
+        };
+        if added {
             self.entries += 1;
         }
-        if list.len() > 1 {
-            list.sort_by(|a, b| b.freq.cmp(&a.freq).then_with(|| a.word.cmp(&b.word)));
-        }
         // 索引与内容保持一致：内容变化时重建。
-        self.prefix = OnceLock::new();
-        self.initials = OnceLock::new();
-        self.char_pinyin = OnceLock::new();
-        self.log_total = OnceLock::new();
+        self.invalidate_indexes();
     }
 
     /// 挂上字级搭配模型（与词库同生命周期，进程内共享）。
@@ -146,19 +394,188 @@ impl Dictionary {
     /// ln(Σ词频)：词频 → 对数概率的归一化常数。空词典返回 0。
     pub fn log_total(&self) -> f64 {
         *self.log_total.get_or_init(|| {
-            let sum: f64 = self
-                .map
-                .values()
-                .flat_map(|v| v.iter())
-                .map(|e| f64::from(e.freq))
-                .sum();
+            let mut sum = 0.0f64;
+            match &self.storage {
+                Storage::Mutable(map) => {
+                    for v in map.values() {
+                        for e in v {
+                            sum += f64::from(e.freq);
+                        }
+                    }
+                }
+                Storage::Compact(c) => {
+                    for e in &c.entries {
+                        sum += f64::from(e.freq);
+                    }
+                }
+            }
             if sum > 0.0 { sum.ln() } else { 0.0 }
         })
     }
 
     /// 按 key 查候选（词频降序，同频按字典序）。
     pub fn lookup(&self, key: &str) -> &[Entry] {
-        self.map.get(key).map(Vec::as_slice).unwrap_or(EMPTY)
+        match &self.storage {
+            Storage::Mutable(map) => map.get(key).map(Vec::as_slice).unwrap_or(EMPTY),
+            Storage::Compact(c) => c.lookup(key),
+        }
+    }
+
+    fn word_index(&self) -> &WordIndex {
+        self.word_index.get_or_init(|| match &self.storage {
+            Storage::Compact(c) => {
+                let mut idx: Vec<u32> = (0..c.entries.len() as u32).collect();
+                idx.sort_unstable_by(|&a, &b| {
+                    let ea = &c.entries[a as usize];
+                    let eb = &c.entries[b as usize];
+                    ea.word.cmp(&eb.word).then_with(|| eb.freq.cmp(&ea.freq))
+                });
+                WordIndex::Compact(idx)
+            }
+            Storage::Mutable(map) => {
+                let mut best: HashMap<&str, u32> = HashMap::new();
+                for list in map.values() {
+                    for e in list {
+                        let slot = best.entry(e.word.as_str()).or_insert(0);
+                        if e.freq > *slot {
+                            *slot = e.freq;
+                        }
+                    }
+                }
+                let mut idx: Vec<(Box<str>, u32)> = best
+                    .into_iter()
+                    .map(|(w, f)| (Box::<str>::from(w), f))
+                    .collect();
+                idx.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                WordIndex::Mutable(idx)
+            }
+        })
+    }
+
+    /// 查词典里某个词文本的最高词频（O(log N)，不存在返回 0）。
+    pub fn word_freq(&self, word: &str) -> u32 {
+        if word.is_empty() {
+            return 0;
+        }
+        match (self.word_index(), &self.storage) {
+            (WordIndex::Compact(idx), Storage::Compact(c)) => {
+                let pos = idx.partition_point(|&i| c.entries[i as usize].word.as_str() < word);
+                idx.get(pos)
+                    .map(|&i| &c.entries[i as usize])
+                    .filter(|e| e.word == word)
+                    .map(|e| e.freq)
+                    .unwrap_or(0)
+            }
+            (WordIndex::Mutable(idx), Storage::Mutable(_)) => idx
+                .binary_search_by(|(w, _)| w.as_ref().cmp(word))
+                .ok()
+                .map(|i| idx[i].1)
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// 词典扩展词联想：找出以 `prefix` 开头且更长的词条，截去 `prefix` 后按词频降序返回接续词。
+    /// 例如 `prefix = "人工"` → `["智能", "客服", "成本", ...]`。
+    pub fn associations(&self, prefix: &str, limit: usize) -> Vec<(String, u32)> {
+        if prefix.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        const MAX_SCAN: usize = 2048;
+        let mut best: HashMap<&str, u32> = HashMap::new();
+        fn collect_word<'a>(best: &mut HashMap<&'a str, u32>, prefix: &str, word: &'a str, freq: u32) {
+            if word.len() <= prefix.len() {
+                return;
+            }
+            let suffix = &word[prefix.len()..];
+            let suffix_chars = suffix.chars().count();
+            if !(1..=6).contains(&suffix_chars) {
+                return;
+            }
+            let slot = best.entry(suffix).or_insert(0);
+            if freq > *slot {
+                *slot = freq;
+            }
+        }
+        match (self.word_index(), &self.storage) {
+            (WordIndex::Compact(idx), Storage::Compact(c)) => {
+                let start = idx.partition_point(|&i| c.entries[i as usize].word.as_str() < prefix);
+                for &i in idx[start..].iter().take(MAX_SCAN) {
+                    let e = &c.entries[i as usize];
+                    if !e.word.starts_with(prefix) {
+                        break;
+                    }
+                    collect_word(&mut best, prefix, &e.word, e.freq);
+                }
+            }
+            (WordIndex::Mutable(idx), Storage::Mutable(_)) => {
+                let start = idx.partition_point(|(w, _)| w.as_ref() < prefix);
+                for (w, freq) in idx[start..].iter().take(MAX_SCAN) {
+                    if !w.starts_with(prefix) {
+                        break;
+                    }
+                    collect_word(&mut best, prefix, w.as_ref(), *freq);
+                }
+            }
+            _ => {}
+        }
+        let mut out: Vec<(String, u32)> = best
+            .into_iter()
+            .map(|(s, f)| (s.to_string(), f))
+            .collect();
+        out.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
+    fn latin_index(&self) -> &HashMap<u8, Vec<Box<str>>> {
+        self.latin_tokens.get_or_init(|| {
+            let mut buckets: HashMap<u8, Vec<Box<str>>> = HashMap::new();
+            self.for_each_kv(|key, _| {
+                if key.len() < 2
+                    || key.contains('\'')
+                    || !key.bytes().all(|b| b.is_ascii_alphanumeric())
+                    || liana_core::syllables::is_syllable(key)
+                {
+                    return;
+                }
+                buckets
+                    .entry(key.as_bytes()[0])
+                    .or_default()
+                    .push(Box::<str>::from(key));
+            });
+            for list in buckets.values_mut() {
+                list.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+            }
+            buckets
+        })
+    }
+
+    /// 在归一化字符序列 `chars` 中，为每个起点列出所有匹配的词典拉丁/混合词长度（长词在前）。
+    /// 词典无拉丁词时返回空 `Vec`，切分器零额外开销。
+    pub fn match_latin_positions(&self, chars: &[char]) -> Vec<Vec<usize>> {
+        let buckets = self.latin_index();
+        if buckets.is_empty() || chars.is_empty() {
+            return Vec::new();
+        }
+        let bytes: Vec<u8> = chars
+            .iter()
+            .map(|&c| if c.is_ascii() { c as u8 } else { 0 })
+            .collect();
+        let n = bytes.len();
+        let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..n {
+            let Some(tokens) = buckets.get(&bytes[i]) else {
+                continue;
+            };
+            for tok in tokens {
+                let tb = tok.as_bytes();
+                if i + tb.len() <= n && &bytes[i..i + tb.len()] == tb {
+                    out[i].push(tb.len());
+                }
+            }
+        }
+        out
     }
 
     /// 字 → 拼音音节（无分隔符的小写字母串，如 `zhang`），取词典里词频最高的读音。
@@ -166,10 +583,10 @@ impl Dictionary {
     pub fn char_pinyin(&self) -> &HashMap<char, Box<str>> {
         self.char_pinyin.get_or_init(|| {
             let mut best: HashMap<char, (u32, &str)> = HashMap::new();
-            for (key, entries) in &self.map {
+            self.for_each_kv(|key, entries| {
                 // 单音节键才可能是单字条目（多字词的键含分隔符）
                 if key.contains('\'') {
-                    continue;
+                    return;
                 }
                 for e in entries {
                     let mut cs = e.word.chars();
@@ -179,11 +596,11 @@ impl Dictionary {
                     match best.get(&ch) {
                         Some(&(freq, _)) if freq >= e.freq => continue,
                         _ => {
-                            best.insert(ch, (e.freq, key.as_str()));
+                            best.insert(ch, (e.freq, key));
                         }
                     }
                 }
-            }
+            });
             best.into_iter()
                 .map(|(ch, (_, key))| (ch, Box::<str>::from(key)))
                 .collect()
@@ -197,14 +614,14 @@ impl Dictionary {
     pub fn annotate(&self, words: &[&str]) -> Vec<Option<String>> {
         // 词 → 最高词频的读音（只借用词库里的字符串，不复制）
         let mut readings: HashMap<&str, (&str, u32)> = HashMap::with_capacity(self.entries);
-        for (key, list) in &self.map {
+        self.for_each_kv(|key, list| {
             for e in list {
-                let slot = readings.entry(e.word.as_str()).or_insert((key.as_str(), 0));
+                let slot = readings.entry(e.word.as_str()).or_insert((key, 0));
                 if e.freq > slot.1 {
-                    *slot = (key.as_str(), e.freq);
+                    *slot = (key, e.freq);
                 }
             }
-        }
+        });
         const MAX_PIECE: usize = 8;
         words
             .iter()
@@ -239,18 +656,26 @@ impl Dictionary {
             .collect()
     }
 
-    fn prefix_index(&self) -> &[(Box<str>, Box<str>)] {
-        self.prefix.get_or_init(|| {
-            let mut idx: Vec<(Box<str>, Box<str>)> = self
-                .map
-                .keys()
-                .map(|key| {
-                    let letters: String = key.chars().filter(|c| *c != '\'').collect();
-                    (letters.into_boxed_str(), key.clone().into_boxed_str())
-                })
-                .collect();
-            idx.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            idx
+    fn prefix_index(&self) -> &SortedIndex {
+        self.prefix.get_or_init(|| match &self.storage {
+            Storage::Compact(c) => {
+                let mut idx: Vec<u32> = (0..c.slots.len() as u32).collect();
+                idx.sort_unstable_by(|&a, &b| {
+                    cmp_without_apos(c.key_of(&c.slots[a as usize]), c.key_of(&c.slots[b as usize]))
+                });
+                SortedIndex::Compact(idx)
+            }
+            Storage::Mutable(map) => {
+                let mut idx: Vec<(Box<str>, Box<str>)> = map
+                    .keys()
+                    .map(|key| {
+                        let letters: String = key.chars().filter(|c| *c != '\'').collect();
+                        (letters.into_boxed_str(), key.clone().into_boxed_str())
+                    })
+                    .collect();
+                idx.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                SortedIndex::Mutable(idx)
+            }
         })
     }
 
@@ -261,42 +686,73 @@ impl Dictionary {
         if letters.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let idx = self.prefix_index();
-        let start = idx.partition_point(|(l, _)| l.as_ref() < letters);
+        let per_key = per_key.max(1);
         let mut out = Vec::new();
-        for (l, key) in &idx[start..] {
-            if !l.starts_with(letters) {
-                break;
-            }
-            if let Some(entries) = self.map.get(key.as_ref()) {
-                for entry in entries.iter().take(per_key.max(1)) {
-                    out.push(PrefixHit {
-                        key: key.as_ref(),
-                        entry,
-                    });
-                    if out.len() >= limit {
-                        return out;
+        match (self.prefix_index(), &self.storage) {
+            (SortedIndex::Compact(idx), Storage::Compact(c)) => {
+                let start = idx.partition_point(|&i| {
+                    cmp_without_apos_str(c.key_of(&c.slots[i as usize]), letters).is_lt()
+                });
+                for &i in &idx[start..] {
+                    let slot = &c.slots[i as usize];
+                    let key = c.key_of(slot);
+                    if !starts_with_without_apos(key, letters) {
+                        break;
+                    }
+                    for entry in c.entries_of(slot).iter().take(per_key) {
+                        out.push(PrefixHit { key, entry });
+                        if out.len() >= limit {
+                            return out;
+                        }
                     }
                 }
             }
+            (SortedIndex::Mutable(idx), Storage::Mutable(map)) => {
+                let start = idx.partition_point(|(l, _)| l.as_ref() < letters);
+                for (l, key) in &idx[start..] {
+                    if !l.starts_with(letters) {
+                        break;
+                    }
+                    if let Some(entries) = map.get(key.as_ref()) {
+                        for entry in entries.iter().take(per_key) {
+                            out.push(PrefixHit {
+                                key: key.as_ref(),
+                                entry,
+                            });
+                            if out.len() >= limit {
+                                return out;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
         out
     }
 
-    fn initials_index(&self) -> &[(Box<str>, Box<str>)] {
-        self.initials.get_or_init(|| {
-            let mut idx: Vec<(Box<str>, Box<str>)> = self
-                .map
-                .keys()
-                .map(|key| {
-                    (
-                        initials_of(key).into_boxed_str(),
-                        key.clone().into_boxed_str(),
-                    )
-                })
-                .collect();
-            idx.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            idx
+    fn initials_index(&self) -> &SortedIndex {
+        self.initials.get_or_init(|| match &self.storage {
+            Storage::Compact(c) => {
+                let mut idx: Vec<u32> = (0..c.slots.len() as u32).collect();
+                idx.sort_unstable_by(|&a, &b| {
+                    cmp_initials(c.key_of(&c.slots[a as usize]), c.key_of(&c.slots[b as usize]))
+                });
+                SortedIndex::Compact(idx)
+            }
+            Storage::Mutable(map) => {
+                let mut idx: Vec<(Box<str>, Box<str>)> = map
+                    .keys()
+                    .map(|key| {
+                        (
+                            initials_of(key).into_boxed_str(),
+                            key.clone().into_boxed_str(),
+                        )
+                    })
+                    .collect();
+                idx.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                SortedIndex::Mutable(idx)
+            }
         })
     }
 
@@ -310,24 +766,47 @@ impl Dictionary {
         if initials.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let idx = self.initials_index();
-        let start = idx.partition_point(|(l, _)| l.as_ref() < initials);
+        let per_key = per_key.max(1);
         let mut out = Vec::new();
-        for (l, key) in &idx[start..] {
-            if !l.starts_with(initials) {
-                break;
-            }
-            if let Some(entries) = self.map.get(key.as_ref()) {
-                for entry in entries.iter().take(per_key.max(1)) {
-                    out.push(PrefixHit {
-                        key: key.as_ref(),
-                        entry,
-                    });
-                    if out.len() >= limit {
-                        return out;
+        match (self.initials_index(), &self.storage) {
+            (SortedIndex::Compact(idx), Storage::Compact(c)) => {
+                let start = idx.partition_point(|&i| {
+                    cmp_initials_str(c.key_of(&c.slots[i as usize]), initials).is_lt()
+                });
+                for &i in &idx[start..] {
+                    let slot = &c.slots[i as usize];
+                    let key = c.key_of(slot);
+                    if !starts_with_initials(key, initials) {
+                        break;
+                    }
+                    for entry in c.entries_of(slot).iter().take(per_key) {
+                        out.push(PrefixHit { key, entry });
+                        if out.len() >= limit {
+                            return out;
+                        }
                     }
                 }
             }
+            (SortedIndex::Mutable(idx), Storage::Mutable(map)) => {
+                let start = idx.partition_point(|(l, _)| l.as_ref() < initials);
+                for (l, key) in &idx[start..] {
+                    if !l.starts_with(initials) {
+                        break;
+                    }
+                    if let Some(entries) = map.get(key.as_ref()) {
+                        for entry in entries.iter().take(per_key) {
+                            out.push(PrefixHit {
+                                key: key.as_ref(),
+                                entry,
+                            });
+                            if out.len() >= limit {
+                                return out;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
         out
     }
@@ -340,28 +819,54 @@ impl Dictionary {
         if query.len() < 2 || limit == 0 {
             return Vec::new();
         }
-        let idx = self.prefix_index();
         let first = &query[..1];
-        let start = idx.partition_point(|(l, _)| l.as_ref() < first);
         let mut out: Vec<PrefixHit<'_>> = Vec::new();
         let cap = limit * 4;
-        for (l, key) in &idx[start..] {
-            if !l.starts_with(first) {
-                break;
-            }
-            if !abbrev_match(query, key) {
-                continue;
-            }
-            if let Some(entry) = self.map.get(key.as_ref()).and_then(|v| v.first()) {
-                out.push(PrefixHit {
-                    key: key.as_ref(),
-                    entry,
+        match (self.prefix_index(), &self.storage) {
+            (SortedIndex::Compact(idx), Storage::Compact(c)) => {
+                let start = idx.partition_point(|&i| {
+                    cmp_without_apos_str(c.key_of(&c.slots[i as usize]), first).is_lt()
                 });
-                if out.len() >= cap {
-                    out.sort_by_key(|h| std::cmp::Reverse(h.entry.freq));
-                    out.truncate(limit);
+                for &i in &idx[start..] {
+                    let slot = &c.slots[i as usize];
+                    let key = c.key_of(slot);
+                    if !starts_with_without_apos(key, first) {
+                        break;
+                    }
+                    if !abbrev_match(query, key) {
+                        continue;
+                    }
+                    if let Some(entry) = c.entries_of(slot).first() {
+                        out.push(PrefixHit { key, entry });
+                        if out.len() >= cap {
+                            out.sort_by_key(|h| std::cmp::Reverse(h.entry.freq));
+                            out.truncate(limit);
+                        }
+                    }
                 }
             }
+            (SortedIndex::Mutable(idx), Storage::Mutable(map)) => {
+                let start = idx.partition_point(|(l, _)| l.as_ref() < first);
+                for (l, key) in &idx[start..] {
+                    if !l.starts_with(first) {
+                        break;
+                    }
+                    if !abbrev_match(query, key) {
+                        continue;
+                    }
+                    if let Some(entry) = map.get(key.as_ref()).and_then(|v| v.first()) {
+                        out.push(PrefixHit {
+                            key: key.as_ref(),
+                            entry,
+                        });
+                        if out.len() >= cap {
+                            out.sort_by_key(|h| std::cmp::Reverse(h.entry.freq));
+                            out.truncate(limit);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
         out.sort_by_key(|h| std::cmp::Reverse(h.entry.freq));
         out.truncate(limit);
@@ -369,11 +874,17 @@ impl Dictionary {
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
-        self.map.contains_key(key)
+        match &self.storage {
+            Storage::Mutable(map) => map.contains_key(key),
+            Storage::Compact(c) => c.contains_key(key),
+        }
     }
 
     pub fn key_count(&self) -> usize {
-        self.map.len()
+        match &self.storage {
+            Storage::Mutable(map) => map.len(),
+            Storage::Compact(c) => c.slots.len(),
+        }
     }
 
     pub fn entry_count(&self) -> usize {
@@ -386,11 +897,14 @@ impl Dictionary {
 
     /// 合并另一个词典（同 key 同词取较大词频）。
     pub fn merge(&mut self, other: &Dictionary) {
-        for (key, list) in &other.map {
+        if other.is_empty() {
+            return;
+        }
+        other.for_each_kv(|key, list| {
             for e in list {
                 self.insert(key, &e.word, e.freq);
             }
-        }
+        });
     }
 
     /// 只保留词频最高的至多 `max_entries` 条；单音节条目（生僻字输入）始终保留。
@@ -400,9 +914,13 @@ impl Dictionary {
         if self.entries <= max_entries {
             return (0, 0);
         }
+        self.ensure_mutable();
+        let Storage::Mutable(map) = &self.storage else {
+            unreachable!();
+        };
         let mut singles: Vec<(&String, usize)> = Vec::new();
         let mut multis: Vec<(&String, usize, u32)> = Vec::new();
-        for (key, list) in &self.map {
+        for (key, list) in map {
             for (i, _) in list.iter().enumerate() {
                 if list[i].syls <= 1 {
                     singles.push((key, i));
@@ -428,7 +946,7 @@ impl Dictionary {
         let mut new_entries = 0usize;
         let mut kept_singles = 0usize;
         let mut kept_multi = 0usize;
-        for (key, list) in &self.map {
+        for (key, list) in map {
             let mut filtered = Vec::new();
             for (i, e) in list.iter().enumerate() {
                 if kept.contains(&(key.as_str(), i)) {
@@ -442,29 +960,43 @@ impl Dictionary {
                 new_map.insert(key.clone(), filtered);
             }
         }
-        self.map = new_map;
+        self.storage = Storage::Mutable(new_map);
         self.entries = new_entries;
-        self.prefix = OnceLock::new();
-        self.initials = OnceLock::new();
-        self.char_pinyin = OnceLock::new();
-        self.log_total = OnceLock::new();
+        self.invalidate_indexes();
         (kept_singles, kept_multi)
     }
 
     /// 导出为 TSV（`词\t拼音\t词频`），按 key 排序，便于入库与 diff。
     pub fn to_tsv(&self) -> String {
-        let mut keys: Vec<&String> = self.map.keys().collect();
-        keys.sort();
         let mut out = String::with_capacity(self.entries * 32);
-        for key in keys {
-            let pinyin = key.replace('\'', " ");
-            for e in &self.map[key] {
-                out.push_str(&e.word);
-                out.push('\t');
-                out.push_str(&pinyin);
-                out.push('\t');
-                out.push_str(&e.freq.to_string());
-                out.push('\n');
+        match &self.storage {
+            Storage::Compact(c) => {
+                for slot in &c.slots {
+                    let pinyin = c.key_of(slot).replace('\'', " ");
+                    for e in c.entries_of(slot) {
+                        out.push_str(&e.word);
+                        out.push('\t');
+                        out.push_str(&pinyin);
+                        out.push('\t');
+                        out.push_str(&e.freq.to_string());
+                        out.push('\n');
+                    }
+                }
+            }
+            Storage::Mutable(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                for key in keys {
+                    let pinyin = key.replace('\'', " ");
+                    for e in &map[key] {
+                        out.push_str(&e.word);
+                        out.push('\t');
+                        out.push_str(&pinyin);
+                        out.push('\t');
+                        out.push_str(&e.freq.to_string());
+                        out.push('\n');
+                    }
+                }
             }
         }
         out
@@ -472,16 +1004,30 @@ impl Dictionary {
 
     /// 确定性序列化（key 排序后写入），便于校验与 diff。
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut keys: Vec<&String> = self.map.keys().collect();
-        keys.sort();
         let mut out = Vec::with_capacity(64 + self.entries * 12);
         out.extend_from_slice(&binary::MAGIC);
         binary::write_varint(&mut out, self.entries as u64);
-        for key in keys {
-            for e in &self.map[key] {
-                binary::write_str(&mut out, key);
-                binary::write_str(&mut out, &e.word);
-                binary::write_varint(&mut out, u64::from(e.freq));
+        match &self.storage {
+            Storage::Compact(c) => {
+                for slot in &c.slots {
+                    let key = c.key_of(slot);
+                    for e in c.entries_of(slot) {
+                        binary::write_str(&mut out, key);
+                        binary::write_str(&mut out, &e.word);
+                        binary::write_varint(&mut out, u64::from(e.freq));
+                    }
+                }
+            }
+            Storage::Mutable(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                for key in keys {
+                    for e in &map[key] {
+                        binary::write_str(&mut out, key);
+                        binary::write_str(&mut out, &e.word);
+                        binary::write_varint(&mut out, u64::from(e.freq));
+                    }
+                }
             }
         }
         out
@@ -493,20 +1039,146 @@ impl Dictionary {
         }
         let mut pos = 4;
         let count = binary::read_varint(bytes, &mut pos)? as usize;
+        if count == 0 {
+            return Ok(Dictionary::new());
+        }
+        // to_bytes() 按 key 严格升序写出：流式直装进 CompactStore，零临时 HashMap 峰值。
+        let mut key_pool = String::with_capacity(bytes.len() / 2);
+        let mut slots: Vec<KeySlot> = Vec::with_capacity(count / 2 + 16);
+        let mut entries: Vec<Entry> = Vec::with_capacity(count);
+        let mut sorted = true;
+        let mut cur_key_off = 0usize;
+        let mut cur_key_len = 0usize;
+        let mut cur_entry_off = 0usize;
+        let mut cur_letters = 0u16;
+        let mut cur_syls = 0u16;
+
+        let finalize_slot = |slots: &mut Vec<KeySlot>,
+                             entries: &mut Vec<Entry>,
+                             key_off: usize,
+                             key_len: usize,
+                             entry_off: usize|
+         -> bool {
+            let entry_len = entries.len() - entry_off;
+            if entry_len == 0 {
+                return true;
+            }
+            if key_off > u32::MAX as usize
+                || key_len > u16::MAX as usize
+                || entry_off > u32::MAX as usize
+                || entry_len > u16::MAX as usize
+            {
+                return false;
+            }
+            let slice = &mut entries[entry_off..];
+            if slice.len() > 1
+                && slice.windows(2).any(|w| {
+                    w[0].freq < w[1].freq || (w[0].freq == w[1].freq && w[0].word > w[1].word)
+                })
+            {
+                slice.sort_by(|a, b| b.freq.cmp(&a.freq).then_with(|| a.word.cmp(&b.word)));
+            }
+            slots.push(KeySlot {
+                key_off: key_off as u32,
+                key_len: key_len as u16,
+                entry_len: entry_len as u16,
+                entry_off: entry_off as u32,
+            });
+            true
+        };
+
+        for _ in 0..count {
+            let key = binary::read_str_slice(bytes, &mut pos)?;
+            let word = binary::read_str_slice(bytes, &mut pos)?;
+            let freq = (binary::read_varint(bytes, &mut pos)? as u32).max(1);
+            if key.is_empty() || word.is_empty() {
+                continue;
+            }
+            if cur_key_len == 0 {
+                cur_key_off = key_pool.len();
+                cur_key_len = key.len();
+                key_pool.push_str(key);
+                cur_entry_off = entries.len();
+                cur_letters = key.bytes().filter(u8::is_ascii_alphanumeric).count() as u16;
+                cur_syls = key.split('\'').count() as u16;
+            } else {
+                let prev_key = &key_pool[cur_key_off..cur_key_off + cur_key_len];
+                match key.cmp(prev_key) {
+                    std::cmp::Ordering::Equal => {}
+                    std::cmp::Ordering::Greater => {
+                        if !finalize_slot(&mut slots, &mut entries, cur_key_off, cur_key_len, cur_entry_off) {
+                            sorted = false;
+                            break;
+                        }
+                        cur_key_off = key_pool.len();
+                        cur_key_len = key.len();
+                        key_pool.push_str(key);
+                        cur_entry_off = entries.len();
+                        cur_letters = key.bytes().filter(u8::is_ascii_alphanumeric).count() as u16;
+                        cur_syls = key.split('\'').count() as u16;
+                    }
+                    std::cmp::Ordering::Less => {
+                        sorted = false;
+                        break;
+                    }
+                }
+            }
+            let slice = &mut entries[cur_entry_off..];
+            if let Some(e) = slice.iter_mut().find(|e| e.word == word) {
+                if freq > e.freq {
+                    e.freq = freq;
+                }
+            } else {
+                entries.push(Entry {
+                    word: word.to_string(),
+                    freq,
+                    letters: cur_letters,
+                    syls: cur_syls,
+                });
+            }
+        }
+
+        if sorted
+            && finalize_slot(&mut slots, &mut entries, cur_key_off, cur_key_len, cur_entry_off)
+        {
+            key_pool.shrink_to_fit();
+            slots.shrink_to_fit();
+            entries.shrink_to_fit();
+            let total_entries = entries.len();
+            return Ok(Dictionary {
+                storage: Storage::Compact(CompactStore {
+                    key_pool,
+                    slots,
+                    entries,
+                }),
+                entries: total_entries,
+                ..Dictionary::default()
+            });
+        }
+
+        // 兜底：输入文件 key 未排序或超限，走通用插入后压紧。
+        drop(key_pool);
+        drop(slots);
+        drop(entries);
+        let mut pos = 4;
+        let count = binary::read_varint(bytes, &mut pos)? as usize;
         let mut dict = Dictionary::new();
         for _ in 0..count {
-            let key = binary::read_str(bytes, &mut pos)?;
-            let word = binary::read_str(bytes, &mut pos)?;
+            let key = binary::read_str_slice(bytes, &mut pos)?;
+            let word = binary::read_str_slice(bytes, &mut pos)?;
             let freq = binary::read_varint(bytes, &mut pos)? as u32;
-            dict.insert(&key, &word, freq);
+            dict.insert(key, word, freq);
         }
+        dict.compact();
         Ok(dict)
     }
 
     /// 内置基础词典（约 200 条），保证首次可用与测试确定性。
     /// 正式词库用 `xtask dict import-rime` 从 Rime 词库生成。
     pub fn embedded() -> Self {
-        import::parse_tsv(include_str!("../data/base.tsv")).0
+        let mut d = import::parse_tsv(include_str!("../data/base.tsv")).0;
+        d.compact();
+        d
     }
 }
 

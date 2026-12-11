@@ -93,6 +93,7 @@ SWIFT_SOURCES=("$HERE/Sources/main.swift" "$HERE/Sources/Engine.swift" \
     "$HERE/Sources/PermissionCenter.swift" "$HERE/Sources/PetStats.swift" \
     "$HERE/Sources/FeedWindow.swift" \
     "$HERE/Sources/AppNameLexicon.swift" \
+    "$HERE/Sources/DictManager.swift" \
     "$HERE/Sources/SentenceRerank.swift" \
     "$HERE/Sources/LianaUpdater.swift" \
     "$HERE/Sources/VRMPetView.swift" \
@@ -172,6 +173,14 @@ for d in "$ROOT"/examples/plugins/*/; do
     case "$name" in
         pet-*|skin-*) cp -R "${d%/}" "$CONTENTS/Resources/Plugins/$name" ;;
     esac
+done
+
+# 随包分发官方可选领域词包（医学/法律/人名/古诗词/动物/口语），用户在「设置 › 输入 › 官方领域词包」一键启停
+mkdir -p "$CONTENTS/Resources/DictPacks"
+for f in "$ROOT"/crates/dict/data/packs/optional/*.tsv "$ROOT"/crates/dict/data/packs/mobile/colloquial.tsv; do
+    if [[ -f "$f" ]]; then
+        cp "$f" "$CONTENTS/Resources/DictPacks/$(basename "$f")"
+    fi
 done
 
 # 覆盖 bundle id（默认与 Info.plist 一致；本机开发可用 BUNDLE_ID=... 规避系统负面缓存）

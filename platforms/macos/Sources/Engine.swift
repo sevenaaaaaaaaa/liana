@@ -44,6 +44,22 @@ struct SelectionEvalData: Codable {
     let altRank: Bool
 }
 
+/// 当前会话已加载词典的实时统计。
+struct DictStats: Codable {
+    let keys: Int
+    let entries: Int
+    let hasLm: Bool
+    let lmEntries: Int
+}
+
+/// 外部词库导入报告（.scel / .dict.yaml / .tsv / .txt / .ifd）。
+struct DictImportReport: Codable {
+    let total: Int
+    let imported: Int
+    let skipped: Int
+    let errors: [String]
+}
+
 /// 内核 C ABI 的 Swift 封装。会话只在本进程内存中，不做任何网络访问。
 final class LianaEngine {
     private var handle: OpaquePointer?
@@ -52,17 +68,17 @@ final class LianaEngine {
     /// 缓存后只在真正变更内核状态后失效。
     private var cachedComposition: Composition?
 
-    /// 可选的外部词典：~/Library/Application Support/Liana/base.ifd
-    private static let externalDict: String? = {
+    /// 可选的外部主词典：~/Library/Application Support/Liana/base.ifd（动态探测，热重载时可生效）
+    static func externalDictPath() -> String? {
         let path = NSHomeDirectory() + "/Library/Application Support/Liana/base.ifd"
         return FileManager.default.fileExists(atPath: path) ? path : nil
-    }()
+    }
 
     init(mode: String = "pinyin") {
-        // 基础词库 + 词包目录（本机应用名等）；进程内共享同一份，词包变化后新会话自动用上
+        // 基础词库 + 词包目录（本机应用名、官方领域词包、用户导入词库等）；进程内共享同一份
         handle = mode.withCString { m in
             AppNameLexicon.directory.withCString { layers in
-                if let dict = Self.externalDict {
+                if let dict = Self.externalDictPath() {
                     return dict.withCString { path in liana_new_with_layers(m, path, layers) }
                 }
                 return liana_new_with_layers(m, nil, layers)
@@ -77,11 +93,68 @@ final class LianaEngine {
     /// 目标语言候选（「打中文，候选里直接出英文」）。
     ///
     /// 默认打开 `en`：中文候选仍排第一，英文词义只追加在候选栏末尾。
-    /// 关掉的办法是 `defaults write dev.inputflow.inputmethod liana.targetLanguage off`。
-    private func applyTargetLanguage() {
+    func applyTargetLanguage() {
         guard let handle else { return }
         let code = UserDefaults.standard.string(forKey: "liana.targetLanguage") ?? "en"
         code.withCString { _ = liana_set_target_language(handle, $0) }
+        invalidateComposition()
+    }
+
+    /// 上屏后的离线联想词（用户二元组 + 词典扩展词 + LMC2 搭配模型）。
+    func predictions(limit: Int = 9) -> [Candidate] {
+        guard let h = handle,
+              let json = takeString(liana_predictions_json(h, UInt32(max(1, limit)))),
+              let data = json.data(using: .utf8),
+              let list = try? JSONDecoder().decode([Candidate].self, from: data)
+        else { return [] }
+        return list
+    }
+
+    /// 热重载共享词库（启停/导入词库后立即生效，无需重启输入法）。返回重载后总词条数。
+    @discardableResult
+    func reloadDictionary() -> Int {
+        guard let h = handle else { return -1 }
+        let count: Int32 = AppNameLexicon.directory.withCString { layers in
+            if let dict = Self.externalDictPath() {
+                return dict.withCString { path in liana_reload_dict(h, path, layers) }
+            }
+            return liana_reload_dict(h, nil, layers)
+        }
+        invalidateComposition()
+        return Int(count)
+    }
+
+    /// 当前会话真实词典统计（词条数、索引键数、搭配模型条数）。
+    func dictStats() -> DictStats? {
+        guard let h = handle,
+              let json = takeString(liana_dict_stats_json(h)),
+              let data = json.data(using: .utf8),
+              let stats = try? JSONDecoder().decode(DictStats.self, from: data)
+        else { return nil }
+        return stats
+    }
+
+    /// 导入或校验外部词库（支持搜狗 .scel、Rime .dict.yaml/.yaml、.tsv、.txt、.ifd）。
+    static func importDictFile(srcPath: String, destTsvPath: String?) -> DictImportReport {
+        let json: String? = srcPath.withCString { src in
+            let invoke: (UnsafePointer<CChar>?) -> String? = { base in
+                if let dest = destTsvPath {
+                    return dest.withCString { d in takeStatic(liana_import_dict_file(src, d, base)) }
+                }
+                return takeStatic(liana_import_dict_file(src, nil, base))
+            }
+            if let base = externalDictPath() {
+                return base.withCString { invoke($0) }
+            }
+            return invoke(nil)
+        }
+        guard let json,
+              let data = json.data(using: .utf8),
+              let report = try? JSONDecoder().decode(DictImportReport.self, from: data)
+        else {
+            return DictImportReport(total: 0, imported: 0, skipped: 1, errors: ["解析导入报告失败"])
+        }
+        return report
     }
 
     deinit {

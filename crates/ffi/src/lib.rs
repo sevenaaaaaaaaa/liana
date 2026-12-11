@@ -122,9 +122,10 @@ impl LianaSession {
     }
 }
 
-/// 进程级重排模型缓存：文件（路径 + 大小 + 修改时间）没变就复用同一份权重。
+/// 进程级重排模型缓存（最多保留逐键档 + 停顿档 2 份）：文件签名不变即复用，
+/// 避免逐键档与停顿档互相顶掉导致每次新建会话重复加载。
 #[cfg(feature = "rerank")]
-static RERANK_CACHE: Mutex<Option<(String, std::sync::Arc<SentenceModelHandle>)>> = Mutex::new(None);
+static RERANK_CACHE: Mutex<Vec<(String, std::sync::Arc<SentenceModelHandle>)>> = Mutex::new(Vec::new());
 
 /// 找到并加载神经重排模型。查找顺序：环境变量（LIANA_RERANK_MODEL /
 /// LIANA_PAUSE_RERANK_MODEL）→ base.ifd 同目录 → 同目录 models/rerank/。
@@ -144,16 +145,18 @@ fn load_reranker(base_path: Option<&str>, env_key: &str, file_name: &str) -> Opt
     let path = candidates.into_iter().find(|p| p.is_file())?;
     let signature = file_signature(&path);
     if let Ok(cache) = RERANK_CACHE.lock() {
-        if let Some((sig, model)) = cache.as_ref() {
-            if *sig == signature {
-                return Some(model.clone());
-            }
+        if let Some((_, model)) = cache.iter().find(|(sig, _)| *sig == signature) {
+            return Some(model.clone());
         }
     }
     let bytes = std::fs::read(&path).ok()?;
     let model = std::sync::Arc::new(SentenceModelHandle::load(&bytes).ok()?);
     if let Ok(mut cache) = RERANK_CACHE.lock() {
-        *cache = Some((signature, model.clone()));
+        cache.retain(|(sig, _)| *sig != signature);
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push((signature, model.clone()));
     }
     Some(model)
 }
@@ -249,13 +252,23 @@ const LAYER_DEFAULT_FREQ: u32 = 1000;
 /// 每个输入会话不必各自重新解析几 MB 的词库。
 static DICT_CACHE: Mutex<Option<(String, Arc<Dictionary>)>> = Mutex::new(None);
 
-/// 词包目录里的 `*.tsv` / `*.txt`（按文件名排序）。
+/// 词包目录里受支持的词库文件（按文件名排序；忽略 `.disabled` 等其他后缀）。
 fn layer_files(dir: Option<&str>) -> Vec<std::path::PathBuf> {
     let Some(dir) = dir else { return Vec::new() };
     let Ok(read_dir) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<_> = read_dir
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "tsv" || x == "txt"))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| {
+                        matches!(
+                            x.to_ascii_lowercase().as_str(),
+                            "tsv" | "txt" | "yaml" | "yml" | "scel" | "ifd"
+                        )
+                    })
+        })
         .collect();
     files.sort();
     files
@@ -272,8 +285,8 @@ fn file_signature(path: &Path) -> String {
     format!("{}:{len}:{modified}", path.display())
 }
 
-/// 基础词库 + 词包目录：词包一行一个词（可选「词<TAB>拼音<TAB>词频」），没写拼音的自动注音，
-/// 同词同音取较大词频（词包只补词、抬词频）。
+/// 基础词库 + 词包目录：支持 `.tsv`/`.txt`（可自动注音）、Rime `.dict.yaml`/`.yaml`、
+/// 搜狗细胞词库 `.scel` 及 `.ifd` 二进制词典；同词同音取较大词频（词包只补词、抬词频）。
 fn load_layered(base_path: Option<&str>, layers_dir: Option<&str>) -> Arc<Dictionary> {
     let files = layer_files(layers_dir);
     // 字级搭配模型：基础词库旁边的 base.lm（没有就只用词频）
@@ -287,34 +300,61 @@ fn load_layered(base_path: Option<&str>, layers_dir: Option<&str>) -> Arc<Dictio
         signature.push('|');
         signature.push_str(&file_signature(f));
     }
-    if let Ok(cache) = DICT_CACHE.lock() {
+    if let Ok(mut cache) = DICT_CACHE.lock() {
         if let Some((sig, dict)) = cache.as_ref() {
             if *sig == signature {
                 return dict.clone();
             }
         }
+        // 缓存失效时先释放旧词库，避免新旧两份同时驻留内存触发 iOS Jetsam 峰值。
+        *cache = None;
     }
     let mut dict = base_path
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| Dictionary::from_bytes(&b).ok())
         .unwrap_or_else(Dictionary::embedded);
+    // 直接 mmap 只读映射 base.lm（零堆拷贝、零脏内存峰值）
     if let Some(lm) = lm_path
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| liana_dict::lm::Collocations::from_bytes(&b).ok())
+        .as_deref()
+        .and_then(|p| liana_dict::lm::Collocations::from_file(p).ok())
     {
         dict.set_collocations(Some(Arc::new(lm)));
     }
+    let mut merged = false;
     for f in &files {
-        if let Ok(text) = std::fs::read_to_string(f) {
-            let (layer, _) = liana_dict::import::parse_word_list(&text, &dict, LAYER_DEFAULT_FREQ);
-            dict.merge(&layer);
+        if let Ok(bytes) = std::fs::read(f) {
+            let (layer, _) =
+                liana_dict::import::parse_auto(f, &bytes, &dict, LAYER_DEFAULT_FREQ);
+            if !layer.is_empty() {
+                dict.merge(&layer);
+                merged = true;
+            }
         }
+    }
+    if merged {
+        dict.compact();
     }
     let dict = Arc::new(dict);
     if let Ok(mut cache) = DICT_CACHE.lock() {
         *cache = Some((signature, dict.clone()));
     }
     dict
+}
+
+/// 释放进程级词典与重排模型缓存（供移动端 `didReceiveMemoryWarning` 调用；
+/// 存活会话继续持有各自 `Arc` 直到会话释放）。
+#[unsafe(no_mangle)]
+pub extern "C" fn liana_clear_caches() {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Ok(mut cache) = DICT_CACHE.lock() {
+            *cache = None;
+        }
+        #[cfg(feature = "rerank")]
+        if let Ok(mut cache) = RERANK_CACHE.lock() {
+            cache.clear();
+            cache.shrink_to_fit();
+        }
+    }));
 }
 
 /// 基础词库 + 词包目录（如 `~/Library/Application Support/Liana/dicts`，里面是本机应用名等词包）。
@@ -337,6 +377,124 @@ pub unsafe extern "C" fn liana_new_with_layers(
         )))
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// 刷新共享词库缓存并热替换当前会话词典（词库启停/导入后立即生效，无需重启输入法）。
+/// 返回重载后的总词条数；失败返回 -1。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_reload_dict(
+    session: *mut LianaSession,
+    dict_path: *const c_char,
+    layers_dir: *const c_char,
+) -> i32 {
+    if session.is_null() {
+        return -1;
+    }
+    let path = unsafe { cstr(dict_path) };
+    let layers = unsafe { cstr(layers_dir) };
+    guard_int(|| {
+        let dict = load_layered(path.as_deref(), layers.as_deref());
+        let count = dict.entry_count() as i32;
+        let session = unsafe { &mut *session };
+        session.inner.set_dictionary(dict);
+        count
+    })
+}
+
+/// 当前会话词典统计 JSON：`{"keys":...,"entries":...,"hasLm":true/false,"lmEntries":...}`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_dict_stats_json(session: *mut LianaSession) -> *mut c_char {
+    if session.is_null() {
+        return std::ptr::null_mut();
+    }
+    guard_ptr(|| {
+        let session = unsafe { &*session };
+        let dict = session.inner.dictionary();
+        let lm_entries = dict.collocations().map(|lm| lm.len()).unwrap_or(0);
+        let json = format!(
+            "{{\"keys\":{},\"entries\":{},\"hasLm\":{},\"lmEntries\":{}}}",
+            dict.key_count(),
+            dict.entry_count(),
+            if lm_entries > 0 { "true" } else { "false" },
+            lm_entries
+        );
+        into_c(json)
+    })
+}
+
+/// 导入/校验外部词库（支持 `.scel` / `.dict.yaml` / `.yaml` / `.tsv` / `.txt` / `.ifd`），
+/// 若提供 `dest_tsv_path` 则以标准 TSV 落盘（加快后续启动加载速度）。
+/// 返回 JSON 导入报告 `{"total":...,"imported":...,"skipped":...,"errors":[...]}`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_import_dict_file(
+    src_path: *const c_char,
+    dest_tsv_path: *const c_char,
+    base_dict_path: *const c_char,
+) -> *mut c_char {
+    let src = unsafe { cstr(src_path) };
+    let dest = unsafe { cstr(dest_tsv_path) };
+    let base_path = unsafe { cstr(base_dict_path) };
+    guard_ptr(|| {
+        let report_json = |total: usize, imported: usize, skipped: usize, errors: &[String]| {
+            let mut out = format!(
+                "{{\"total\":{total},\"imported\":{imported},\"skipped\":{skipped},\"errors\":["
+            );
+            for (i, e) in errors.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('"');
+                out.push_str(&json_escape(e));
+                out.push('"');
+            }
+            out.push_str("]}");
+            into_c(out)
+        };
+        let Some(src) = src else {
+            return report_json(0, 0, 1, &["源文件路径为空".to_string()]);
+        };
+        let bytes = match std::fs::read(&src) {
+            Ok(b) => b,
+            Err(e) => {
+                return report_json(0, 0, 1, &[format!("无法读取文件: {e}")]);
+            }
+        };
+        // 若共享缓存已有主词典直接复用，避免无谓重读 10MB base.ifd。
+        let cached_base = DICT_CACHE
+            .lock()
+            .ok()
+            .and_then(|c| c.as_ref().map(|(_, d)| d.clone()));
+        let base_dict = cached_base.unwrap_or_else(|| {
+            Arc::new(
+                base_path
+                    .as_deref()
+                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|b| Dictionary::from_bytes(&b).ok())
+                    .unwrap_or_else(Dictionary::embedded),
+            )
+        });
+        let (parsed, mut report) = liana_dict::import::parse_auto(
+            Path::new(&src),
+            &bytes,
+            &base_dict,
+            LAYER_DEFAULT_FREQ,
+        );
+        if let Some(dest) = dest.filter(|s| !s.is_empty()) {
+            if parsed.is_empty() {
+                if report.errors.is_empty() {
+                    report.errors.push("未解析到任何有效词条".to_string());
+                }
+            } else {
+                if let Some(parent) = Path::new(&dest).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Err(e) = std::fs::write(&dest, parsed.to_tsv()) {
+                    report.errors.push(format!("写入词库失败: {e}"));
+                }
+            }
+        }
+        report_json(report.total, report.imported, report.skipped, &report.errors)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -517,6 +675,24 @@ pub unsafe extern "C" fn liana_composition_json(session: *mut LianaSession) -> *
     guard_ptr(|| {
         let session = unsafe { &*session };
         into_c(composition_json(&session.inner))
+    })
+}
+
+/// 上屏后的离线联想词 JSON 数组（格式与 `composition.candidates` 一致）。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_predictions_json(
+    session: *mut LianaSession,
+    limit: u32,
+) -> *mut c_char {
+    if session.is_null() {
+        return std::ptr::null_mut();
+    }
+    guard_ptr(|| {
+        let session = unsafe { &*session };
+        let preds = session.inner.predictions(limit.clamp(1, 30) as usize);
+        let mut out = String::with_capacity(16 + preds.len() * 48);
+        append_candidates_json(&preds, &mut out);
+        into_c(out)
     })
 }
 
@@ -741,23 +917,9 @@ pub extern "C" fn liana_version() -> *const c_char {
 }
 
 
-fn composition_json(session: &Session) -> String {
-    let comp = session.composition();
-    // 英文串判定与内核同源（Session::english_like：无全覆盖汉字候选 /
-    // 英文词命中 / 标识符 / 网址邮箱分隔符）→ 前端空格原样上屏、
-    // 数字键不再选候选（网址/邮箱/版本号直打）。
-    let english_like = session.english_like();
-    let mut out = String::with_capacity(96 + comp.candidates.len() * 48);
-    out.push_str("{\"mode\":\"");
-    out.push_str(session.mode().id());
-    out.push_str("\",\"raw\":\"");
-    out.push_str(&json_escape(&comp.raw));
-    out.push_str("\",\"preedit\":\"");
-    out.push_str(&json_escape(&comp.preedit));
-    out.push_str("\",\"englishLike\":");
-    out.push_str(if english_like { "true" } else { "false" });
-    out.push_str(",\"candidates\":[");
-    for (i, c) in comp.candidates.iter().enumerate() {
+fn append_candidates_json(candidates: &[liana_core::Candidate], out: &mut String) {
+    out.push('[');
+    for (i, c) in candidates.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -780,7 +942,27 @@ fn composition_json(session: &Session) -> String {
         }
         out.push('}');
     }
-    out.push_str("]}");
+    out.push(']');
+}
+
+fn composition_json(session: &Session) -> String {
+    let comp = session.composition();
+    // 英文串判定与内核同源（Session::english_like：无全覆盖汉字候选 /
+    // 英文词命中 / 标识符 / 网址邮箱分隔符）→ 前端空格原样上屏、
+    // 数字键不再选候选（网址/邮箱/版本号直打）。
+    let english_like = session.english_like();
+    let mut out = String::with_capacity(96 + comp.candidates.len() * 48);
+    out.push_str("{\"mode\":\"");
+    out.push_str(&json_escape(session.language()));
+    out.push_str("\",\"raw\":\"");
+    out.push_str(&json_escape(&comp.raw));
+    out.push_str("\",\"preedit\":\"");
+    out.push_str(&json_escape(&comp.preedit));
+    out.push_str("\",\"englishLike\":");
+    out.push_str(if english_like { "true" } else { "false" });
+    out.push_str(",\"candidates\":");
+    append_candidates_json(&comp.candidates, &mut out);
+    out.push('}');
     out
 }
 
@@ -802,14 +984,18 @@ pub extern "C" fn liana_ai_recommend_json(total_ram_mb: u64) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn liana_sync_new() -> *mut liana_sync::Store {
-    // guard_ptr 只接受 *mut c_char 返回值，Store 指针直接构造（new 不会 panic）
-    Box::into_raw(Box::new(liana_sync::Store::new()))
+    catch_unwind(AssertUnwindSafe(|| {
+        Box::into_raw(Box::new(liana_sync::Store::new()))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn liana_sync_free(store: *mut liana_sync::Store) {
     if !store.is_null() {
-        drop(unsafe { Box::from_raw(store) });
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(unsafe { Box::from_raw(store) });
+        }));
     }
 }
 
@@ -1103,11 +1289,13 @@ pub unsafe extern "C" fn liana_evolution_adjust_json(
             if i > 0 {
                 out.push(',');
             }
+            let safe_score = if score.is_finite() { *score } else { 0.0 };
+            let safe_delta = if delta.is_finite() { *delta } else { 0.0 };
             out.push_str(&format!(
                 "{{\"text\":\"{}\",\"score\":{:.3},\"delta\":{:.3}}}",
                 json_escape(text),
-                score,
-                delta
+                safe_score,
+                safe_delta
             ));
         }
         out.push(']');
@@ -1142,10 +1330,11 @@ pub unsafe extern "C" fn liana_evolution_explain_json(
             if i > 0 {
                 out.push(',');
             }
+            let safe_a = if a.is_finite() { *a } else { 0.0 };
             out.push_str(&format!(
                 "{{\"feature\":\"{}\",\"affinity\":{:.3}}}",
                 json_escape(f),
-                a
+                safe_a
             ));
         }
         out.push(']');
@@ -1312,7 +1501,7 @@ pub unsafe extern "C" fn liana_evolution_session_forget(session: *mut LianaSessi
 /// 术语提炼（纯函数）：输入文档文本，输出
 /// `[{"term":"县政府","count":5},...]`（次数降序，上限 50）。调用方释放。
 #[unsafe(no_mangle)]
-pub extern "C" fn liana_feed_extract_json(text: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn liana_feed_extract_json(text: *const c_char) -> *mut c_char {
     let text = unsafe { cstr(text) };
     guard_ptr(|| {
         let Some(text) = text else {
@@ -2330,6 +2519,64 @@ mod card_ffi_tests {
 
             liana_sync_free(a);
             liana_sync_free(b);
+        }
+    }
+
+    #[test]
+    fn predictions_reload_stats_and_import_c_abi() {
+        let take = |ptr: *mut c_char| -> String {
+            assert!(!ptr.is_null());
+            let s = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+            unsafe { liana_free_string(ptr) };
+            s
+        };
+        unsafe {
+            let tmp = std::env::temp_dir().join(format!(
+                "liana_ffi_dict_test_{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(&tmp).unwrap();
+
+            let dir_c = CString::new(tmp.to_str().unwrap()).unwrap();
+            let s = liana_new_with_layers(c"pinyin".as_ptr(), std::ptr::null(), dir_c.as_ptr());
+            assert!(!s.is_null());
+
+            // 1) 词库统计 JSON
+            let stats_before = take(liana_dict_stats_json(s));
+            assert!(stats_before.contains("\"entries\":"), "{stats_before}");
+            assert!(stats_before.contains("\"hasLm\":"), "{stats_before}");
+
+            // 2) 导入 Rime .dict.yaml 写入层叠目录
+            let src_rime = tmp.join("source.dict.yaml.raw");
+            std::fs::write(
+                &src_rime,
+                "---\nname: med\n...\n松萝联想词\tsong luo lian xiang ci\t900\n松萝词库\tsong luo ci ku\t800\n",
+            )
+            .unwrap();
+            let src_yaml = tmp.join("source.dict.yaml");
+            std::fs::rename(&src_rime, &src_yaml).unwrap();
+            let dest_tsv = tmp.join("med.tsv");
+            let src_c = CString::new(src_yaml.to_str().unwrap()).unwrap();
+            let dest_c = CString::new(dest_tsv.to_str().unwrap()).unwrap();
+            let report = take(liana_import_dict_file(
+                src_c.as_ptr(),
+                dest_c.as_ptr(),
+                std::ptr::null(),
+            ));
+            assert!(report.contains("\"imported\":2"), "{report}");
+            let _ = std::fs::remove_file(&src_yaml);
+
+            // 3) 热重载后立即生效（同一会话即可查到新导入的词并产生联想）
+            let count = liana_reload_dict(s, std::ptr::null(), dir_c.as_ptr());
+            assert!(count > 0);
+            assert_eq!(liana_record_commit(s, c"松萝".as_ptr()), 0);
+            let preds = take(liana_predictions_json(s, 9));
+            assert!(preds.contains("联想词"), "应联想到刚热重载的新词: {preds}");
+            assert!(preds.contains("词库"), "{preds}");
+
+            liana_free(s);
+            let _ = std::fs::remove_dir_all(&tmp);
         }
     }
 }
