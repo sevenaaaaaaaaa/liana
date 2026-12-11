@@ -22,9 +22,37 @@ final class KeyboardSettingsViewController: UIViewController {
         view.backgroundColor = LianaPalette.background
 
         let stack = LianaUI.scrollStack(in: self, spacing: 16)
-        stack.addArrangedSubview(LianaUI.label("键盘外观与高级设置", size: 22, weight: .semibold))
+        stack.addArrangedSubview(LianaUI.label("键盘与输入设置", size: 22, weight: .semibold))
         statusLabel.accessibilityIdentifier = "host.settings.status"
         stack.addArrangedSubview(statusLabel)
+
+        // 0. 候选词、联想与词库（最高频、最核心）
+        let predictionsRow = makeToggleRow(
+            title: "上屏后显示链式联想词",
+            isOn: snapshot.predictionsEnabled ?? true,
+            id: "host.settings.predictions"
+        ) { [weak self] on in
+            self?.snapshot.predictionsEnabled = on
+            self?.publishChange()
+        }
+        let candidateFontSlider = makeSlider(
+            title: "候选字号", unit: "pt", id: "host.settings.candidateFont",
+            value: Float(snapshot.candidateFont ?? 18), range: 14...24
+        ) { [weak self] v in self?.snapshot.candidateFont = Double(v.rounded()); self?.publishChange() }
+        let dictRow = LianaActionRow(
+            title: "词库与领域词包管理",
+            subtitle: "官方 6 大专业词包 · 支持搜狗 .scel / Rime / TSV / IFD 导入",
+            icon: "books.vertical",
+            id: "host.settings.dicts"
+        ) { [weak self] in
+            self?.navigationController?.pushViewController(DictManagerViewController(), animated: true)
+        }
+        stack.addArrangedSubview(LianaUI.card([
+            LianaUI.label("候选、联想与词库", size: 15, weight: .semibold),
+            predictionsRow,
+            candidateFontSlider,
+            dictRow,
+        ], spacing: 10))
 
         // 1. 外观、配色与按键动效
         let appearanceSeg = LianaUI.segment(["跟随系统", "浅色", "深色"])
@@ -99,10 +127,6 @@ final class KeyboardSettingsViewController: UIViewController {
             title: "键盘宽度", unit: "%", id: "host.settings.width",
             value: Float((snapshot.width ?? 1.0) * 100), range: 78...100
         ) { [weak self] v in self?.snapshot.width = Double(v.rounded()) / 100.0; self?.publishChange() })
-        feelViews.append(makeSlider(
-            title: "候选字号", unit: "pt", id: "host.settings.candidateFont",
-            value: Float(snapshot.candidateFont ?? 18), range: 14...24
-        ) { [weak self] v in self?.snapshot.candidateFont = Double(v.rounded()); self?.publishChange() })
         feelViews.append(makeSlider(
             title: "底部留白", unit: "pt", id: "host.settings.bottomPadding",
             value: Float(snapshot.bottomPadding ?? 0), range: 0...24

@@ -87,7 +87,7 @@ class LianaPressButton: UIButton {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) { super.traitCollectionDidChange(previousTraitCollection); refreshAppearance() }
     override func layoutSubviews() {
         super.layoutSubviews()
-        if surface == .key { layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: rounded).cgPath }
+        if surface == .key || surface == .utility { layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: rounded).cgPath }
     }
     func refreshAppearance(animate: Bool = false) {
         let prominent = surface == .primary || isSelected
@@ -98,10 +98,12 @@ class LianaPressButton: UIButton {
         else { switch surface { case .key, .tile: background = LianaPalette.key; case .utility: background = LianaPalette.utility; default: background = .clear } }
         setTitleColor(foreground, for: .normal); setTitleColor(LianaPalette.muted, for: .disabled); tintColor = foreground
         let changes = { self.backgroundColor = background; self.alpha = self.isEnabled ? 1 : 0.42 }
-        if animate && LianaMotion.enabled { UIView.animate(withDuration: 0.1, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: changes) } else { changes() }
+        // 键帽按下/释放必须 0ms 零延迟跟手，避免 CoreAnimation 积压发黏；仅卡片/普通按钮使用轻量过渡。
+        let shouldAnimate = animate && LianaMotion.enabled && surface != .key && surface != .utility
+        if shouldAnimate { UIView.animate(withDuration: 0.08, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: changes) } else { changes() }
         layer.shadowColor = LianaPalette.shadow.resolvedColor(with: traitCollection).cgColor
         layer.shadowOffset = CGSize(width: 0, height: 1); layer.shadowRadius = 0
-        layer.shadowOpacity = surface == .key && !isHighlighted ? 0.65 : 0
+        layer.shadowOpacity = (surface == .key || surface == .utility) && !isHighlighted ? 0.28 : 0
         layer.borderWidth = surface == .tile ? 0.5 : 0
         layer.borderColor = LianaPalette.stroke.resolvedColor(with: traitCollection).cgColor
     }

@@ -42,7 +42,7 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func buildLayout() {
-        // 顶条：左收起 ⌃，右隔空传送胶囊 + ⚙︎ 设置
+        // 顶条：左收起 ⌃，右「定制工具栏」轻胶囊 + ⚙︎ 设置
         let header = UIView()
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
@@ -56,32 +56,32 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
         closeBtn.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        let transferBtn = LianaPressButton(frame: .zero)
-        transferBtn.surface = .utility
-        transferBtn.rounded = 15
-        transferBtn.setImage(UIImage(systemName: "paperplane", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)), for: .normal)
-        transferBtn.setTitle(" 隔空传送", for: .normal)
-        transferBtn.titleLabel?.font = LianaPalette.font(12, weight: .medium, maximum: 14)
-        transferBtn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-        transferBtn.accessibilityIdentifier = "drawer.transfer"
-        transferBtn.accessibilityLabel = "隔空传送"
-        transferBtn.addAction(UIAction { [weak self] _ in self?.onAction?(.transfer) }, for: .touchUpInside)
-        transferBtn.translatesAutoresizingMaskIntoConstraints = false
+        let customizeBtn = LianaPressButton(frame: .zero)
+        customizeBtn.surface = .utility
+        customizeBtn.rounded = 15
+        customizeBtn.setImage(UIImage(systemName: "slider.horizontal.below.rectangle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)), for: .normal)
+        customizeBtn.setTitle(" 定制顶栏", for: .normal)
+        customizeBtn.titleLabel?.font = LianaPalette.font(12, weight: .medium, maximum: 14)
+        customizeBtn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        customizeBtn.accessibilityIdentifier = "drawer.customize"
+        customizeBtn.accessibilityLabel = "定制顶栏快捷入口"
+        customizeBtn.addAction(UIAction { [weak self] _ in self?.onAction?(.customizeToolbar) }, for: .touchUpInside)
+        customizeBtn.translatesAutoresizingMaskIntoConstraints = false
 
         let settingsBtn = LianaPressButton(frame: .zero)
         settingsBtn.surface = .utility
         settingsBtn.rounded = 16
-        settingsBtn.setImage(UIImage(systemName: "slider.horizontal.3", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        settingsBtn.setImage(UIImage(systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
         settingsBtn.accessibilityIdentifier = "drawer.settings"
-        settingsBtn.accessibilityLabel = "更多设置"
+        settingsBtn.accessibilityLabel = "键盘与词库设置"
         settingsBtn.addAction(UIAction { [weak self] _ in self?.onAction?(.hostSettings) }, for: .touchUpInside)
         settingsBtn.translatesAutoresizingMaskIntoConstraints = false
 
         header.addSubview(closeBtn)
-        header.addSubview(transferBtn)
+        header.addSubview(customizeBtn)
         header.addSubview(settingsBtn)
 
-        // 分页 4×2 瓷砖区
+        // 单页清爽 4×2 瓷砖区（仅保留打字当下高频实用入口，彻底告别翻页找入口）
         pager.isPagingEnabled = true
         pager.showsHorizontalScrollIndicator = false
         pager.contentInsetAdjustmentBehavior = .never
@@ -96,27 +96,17 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
         pager.addSubview(contentStack)
 
         let page1: [(String, String, Action, Bool)] = [
-            ("waveform", "语音输入", .voice, false),
-            ("face.smiling", "表情", .emoji, false),
             ("square.grid.3x3", "键盘选择", .methodPicker, false),
-            ("sparkles", "定制工具栏", .customizeToolbar, false),
+            ("face.smiling", "表情", .emoji, false),
             ("doc.on.clipboard", "剪贴板", .clipboard, false),
             ("text.quote", "常用语", .phrases, false),
+            ("waveform", "语音输入", .voice, false),
             ("pencil.and.scribble", "手写找字", .handwriting, false),
-            ("character.bubble", state.bilingualOn ? "翻译 · 开" : "双语翻译", .translate, state.bilingualOn),
-        ]
-        let page2: [(String, String, Action, Bool)] = [
-            ("character", state.traditional ? "繁体" : "简体", .traditional, state.traditional),
+            ("character", state.traditional ? "繁体 · 开" : "简繁切换", .traditional, state.traditional),
             ("hand.raised", state.oneHandedTitle, .oneHanded, state.oneHandedTitle != "单手模式"),
-            ("square.grid.2x2", "命令台", .commands, false),
-            ("chart.bar", "输入教练", .coach, false),
-            ("slider.horizontal.3", "布局微调", .adjustments, false),
-            ("tray.and.arrow.down", "隔空接收", .transfer, false),
-            ("gearshape", "主 App 设置", .hostSettings, false),
-            ("keyboard.chevron.compact.down", "收起键盘", .dismissKeyboard, false),
         ]
 
-        let pages = [page1, page2]
+        let pages = [page1]
         for items in pages {
             let pageView = makeTilePage(items)
             contentStack.addArrangedSubview(pageView)
@@ -125,10 +115,7 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
 
         pageControl.numberOfPages = pages.count
         pageControl.currentPage = 0
-        pageControl.currentPageIndicatorTintColor = LianaPalette.ink
-        pageControl.pageIndicatorTintColor = LianaPalette.muted.withAlphaComponent(0.35)
-        pageControl.isUserInteractionEnabled = true
-        pageControl.addTarget(self, action: #selector(onPageChanged), for: .valueChanged)
+        pageControl.isHidden = pages.count <= 1
         pageControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(pageControl)
 
@@ -148,14 +135,14 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
             settingsBtn.widthAnchor.constraint(equalToConstant: 32),
             settingsBtn.heightAnchor.constraint(equalToConstant: 32),
 
-            transferBtn.trailingAnchor.constraint(equalTo: settingsBtn.leadingAnchor, constant: -8),
-            transferBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            transferBtn.heightAnchor.constraint(equalToConstant: 30),
+            customizeBtn.trailingAnchor.constraint(equalTo: settingsBtn.leadingAnchor, constant: -8),
+            customizeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            customizeBtn.heightAnchor.constraint(equalToConstant: 30),
 
             pager.leadingAnchor.constraint(equalTo: leadingAnchor),
             pager.trailingAnchor.constraint(equalTo: trailingAnchor),
-            pager.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
-            pager.bottomAnchor.constraint(equalTo: pageControl.topAnchor, constant: -2),
+            pager.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
+            pager.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
 
             contentStack.leadingAnchor.constraint(equalTo: pager.contentLayoutGuide.leadingAnchor),
             contentStack.trailingAnchor.constraint(equalTo: pager.contentLayoutGuide.trailingAnchor),
@@ -165,7 +152,7 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
 
             pageControl.centerXAnchor.constraint(equalTo: centerXAnchor),
             pageControl.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            pageControl.heightAnchor.constraint(equalToConstant: 16),
+            pageControl.heightAnchor.constraint(equalToConstant: 4),
         ])
     }
 

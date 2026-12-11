@@ -47,9 +47,11 @@ enum CandidatePreferences {
         }
     }
 
+    /// 多语言候选开关（中文候选末尾附带英文词义）。默认关闭，避免日常打中文时干扰选词；
+    /// 可在设置里开启，或中文模式下快速连按三下 `l` 随时切换。
     static var targetLanguageEnglish: Bool {
         get {
-            let v = UserDefaults.standard.string(forKey: targetLanguageKey) ?? "en"
+            let v = UserDefaults.standard.string(forKey: targetLanguageKey) ?? "off"
             return v == "en"
         }
         set {

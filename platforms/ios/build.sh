@@ -21,13 +21,23 @@ DICT_BUILD="$HERE/build/dict"
 mkdir -p "$DICT_BUILD"
 rm -f "$DICT_BUILD/mobile-core.tsv" "$DICT_BUILD/mobile-full.tsv" "$DICT_BUILD/packs"
 ln -s "$ROOT/crates/dict/data/packs" "$DICT_BUILD/packs"
-CORE_LIMIT="${LIANA_IOS_CORE_LIMIT:-100000}"
+CORE_LIMIT="${LIANA_IOS_CORE_LIMIT:-180000}"
 # 口语补缺包（脚趾头/牛唇不对马嘴等 9 词）先于 --limit 截断落位进 core 档
 python3 "$ROOT/tools/build_ios_dict.py" "$ROOT/crates/dict/data/base-large.tsv" \
     "$DICT_BUILD/mobile-core.tsv" --limit "$CORE_LIMIT" \
     --merge-dir "$ROOT/crates/dict/data/packs/mobile"
 cargo run --quiet --manifest-path "$ROOT/Cargo.toml" -p xtask -- \
     dict build "$DICT_BUILD/mobile-core.tsv" -o "$HERE/Resources/base.ifd"
+
+# 官方领域词包（主 App 与键盘扩展共用，支持一键启停 + 热重载）
+mkdir -p "$HERE/Resources/DictPacks"
+rm -f "$HERE/Resources/DictPacks"/*.tsv
+cp -f "$ROOT/crates/dict/data/packs/mobile/colloquial.tsv" "$HERE/Resources/DictPacks/colloquial.tsv"
+cp -f "$ROOT/crates/dict/data/packs/optional/medical.tsv" "$HERE/Resources/DictPacks/medical.tsv"
+cp -f "$ROOT/crates/dict/data/packs/optional/law.tsv" "$HERE/Resources/DictPacks/law.tsv"
+cp -f "$ROOT/crates/dict/data/packs/optional/people.tsv" "$HERE/Resources/DictPacks/names.tsv"
+cp -f "$ROOT/crates/dict/data/packs/optional/poem.tsv" "$HERE/Resources/DictPacks/poetry.tsv"
+cp -f "$ROOT/crates/dict/data/packs/optional/animal.tsv" "$HERE/Resources/DictPacks/animals.tsv"
 # 整句搭配模型必须与 base.ifd 同目录（内核按 base.ifd 旁边的 base.lm 加载）。
 # 17MB / 450 万条这一档：完整 42MB 在键盘扩展的内存预算里风险太大，
 # 实测这一档把 iOS 整句 Top-1 从 45.0% 提到 50.0%（完整档 61.7%）。

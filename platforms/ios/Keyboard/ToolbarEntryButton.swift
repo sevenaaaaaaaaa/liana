@@ -1,6 +1,6 @@
 import UIKit
 
-/// 顶栏入口：44pt 触控热区内的简洁纯圆形图标按钮（去文字降噪，留白从容）。
+/// 顶栏入口：44pt 触控热区内的简洁线性图标按钮（无厚重底圆，仅选中/按下浮现轻胶囊）。
 final class ToolbarEntryButton: LianaPressButton {
     private let pill = UIView()
     private let iconView = UIImageView()
@@ -12,39 +12,40 @@ final class ToolbarEntryButton: LianaPressButton {
         self.storedTitle = title
         super.init(frame: .zero)
         surface = .plain
-        rounded = 17
+        rounded = 16
         accessibilityIdentifier = id
         accessibilityLabel = title
         pill.isUserInteractionEnabled = false
         pill.layer.cornerCurve = .continuous
-        pill.layer.cornerRadius = 17
+        pill.layer.cornerRadius = 15
         pill.translatesAutoresizingMaskIntoConstraints = false
         addSubview(pill)
-        iconView.image = UIImage(systemName: symbol)?.withRenderingMode(.alwaysTemplate)
+        let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        iconView.image = UIImage(systemName: symbol, withConfiguration: config)?.withRenderingMode(.alwaysTemplate)
         iconView.contentMode = .scaleAspectFit
         iconView.tintColor = LianaPalette.ink
         iconView.isUserInteractionEnabled = false
         iconView.translatesAutoresizingMaskIntoConstraints = false
         pill.addSubview(iconView)
-        let preferredSize = pill.heightAnchor.constraint(equalToConstant: 34)
+        let preferredSize = pill.heightAnchor.constraint(equalToConstant: 32)
         preferredSize.priority = .init(900)
         NSLayoutConstraint.activate([
             pill.centerXAnchor.constraint(equalTo: centerXAnchor),
             pill.centerYAnchor.constraint(equalTo: centerYAnchor),
             preferredSize,
-            pill.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -4),
-            pill.widthAnchor.constraint(equalTo: pill.heightAnchor),
+            pill.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -6),
+            pill.widthAnchor.constraint(equalToConstant: 36),
             iconView.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            iconView.widthAnchor.constraint(equalTo: pill.widthAnchor, multiplier: 0.56),
-            iconView.heightAnchor.constraint(equalTo: pill.heightAnchor, multiplier: 0.56),
+            iconView.widthAnchor.constraint(equalToConstant: 20),
+            iconView.heightAnchor.constraint(equalToConstant: 20),
         ])
         refreshAppearance()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        pill.layer.cornerRadius = pill.bounds.height / 2
+        pill.layer.cornerRadius = min(14, pill.bounds.height / 2)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -60,8 +61,8 @@ final class ToolbarEntryButton: LianaPressButton {
         backgroundColor = .clear
         let prominent = surface == .primary || isSelected
         pill.backgroundColor = isHighlighted
-            ? LianaPalette.pressed
-            : (prominent ? LianaPalette.primary : LianaPalette.utility.withAlphaComponent(0.65))
-        iconView.tintColor = prominent ? LianaPalette.onPrimary : LianaPalette.ink
+            ? LianaPalette.pressed.withAlphaComponent(0.75)
+            : (prominent ? LianaPalette.primary : .clear)
+        iconView.tintColor = prominent ? LianaPalette.onPrimary : LianaPalette.ink.withAlphaComponent(0.86)
     }
 }

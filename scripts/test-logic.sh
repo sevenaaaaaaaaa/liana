@@ -44,6 +44,9 @@ run pet-gaze-gate \
 run openflow-kb-sync \
   platforms/macos/Sources/OpenFlowKBSync.swift \
   platforms/macos/tests/OpenFlowKBSyncTests.swift
+run triple-tap-gesture \
+  platforms/macos/Sources/TripleTapGesture.swift \
+  platforms/macos/tests/TripleTapGestureTests.swift
 
 echo "==> iOS 纯逻辑（不依赖 UIKit）"
 run language-catalog \

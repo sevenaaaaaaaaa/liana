@@ -16,6 +16,11 @@ targets:
       - path: ../apple/PetLinkTransport.swift
       - path: ../apple/PetLinkSender.swift
       - path: ../apple/PetLinkSync.swift
+      - path: Resources/base.ifd
+        buildPhase: resources
+      - path: Resources/DictPacks
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: LianaKeyboard
         embed: true
@@ -116,6 +121,9 @@ targets:
       - Shared
       - path: Resources/base.ifd
         buildPhase: resources
+      - path: Resources/DictPacks
+        type: folder
+        buildPhase: resources
       - path: Resources/mobile.sqlite
         buildPhase: resources
       - path: Vendor/Wubi86/LICENSE-Wubi.txt
@@ -182,6 +190,7 @@ targets:
       - path: Host/LianaGuideViewController.swift
       - path: Host/MobileToolsHomeViewController.swift
       - path: Host/MobileToolsViewController.swift
+      - path: Host/DictManagerViewController.swift
       - path: Host/KeyboardSettingsViewController.swift
       - path: Host/ColorwayGalleryViewController.swift
       - path: Host/PasswordVaultViewController.swift
@@ -200,6 +209,9 @@ targets:
       - path: ../apple/PetLinkSender.swift
       - path: ../apple/PetLinkSync.swift
       - path: Resources/base.ifd
+        buildPhase: resources
+      - path: Resources/DictPacks
+        type: folder
         buildPhase: resources
       - path: Resources/mobile.sqlite
         buildPhase: resources

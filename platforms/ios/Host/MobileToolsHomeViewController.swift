@@ -16,16 +16,9 @@ final class MobileToolsHomeViewController: UIViewController {
             self?.dismiss(animated:true)
         }
 
-        let stack = LianaUI.scrollStack(in:self, spacing:18)
-        stack.addArrangedSubview(LianaUI.label("你要做什么？", size:24, weight:.semibold))
-        stack.addArrangedSubview(LianaUI.label("常用的放前面，偶尔才用的收在各自页面里。", size:13, muted:true))
-
-        stack.addArrangedSubview(LianaActionRow(
-            title:"键盘外观、手感与高级设置",
-            subtitle:"配色、动效、滑块、符号表与云端翻译，改完自动同步到键盘",
-            icon:"slider.horizontal.3",
-            id:"tools.keyboardSettings"
-        ) { [weak self] in self?.presentSheet(KeyboardSettingsViewController()) })
+        let stack = LianaUI.scrollStack(in:self, spacing:16)
+        stack.addArrangedSubview(LianaUI.label("实用工具", size:22, weight:.semibold))
+        stack.addArrangedSubview(LianaUI.label("语音听写、常用短语、颜文字、密码库与设备连接，全部离线留在本机。", size:13, muted:true))
 
         for section in [MobileToolsViewController.Section.voice, .dictionary, .media, .sync] {
             rows.addArrangedSubview(entry(section))
@@ -33,11 +26,11 @@ final class MobileToolsHomeViewController: UIViewController {
         stack.addArrangedSubview(LianaUI.card([rows], spacing:8))
 
         stack.addArrangedSubview(LianaActionRow(
-            title:"配色方案",
-            subtitle:"十套色卡，含浅色与深色两版",
-            icon:"paintpalette",
-            id:"tools.colorways"
-        ) { [weak self] in self?.presentSheet(ColorwayGalleryViewController()) })
+            title:"本地密码库",
+            subtitle:"Bitwarden / 1Password / KeePass 导入，Face ID 解锁，键盘 120 秒授权",
+            icon:"key.horizontal",
+            id:"tools.vault"
+        ) { [weak self] in self?.presentSheet(PasswordVaultViewController()) })
 
         stack.addArrangedSubview(LianaActionRow(
             title:"外接语音与编码设备",
@@ -45,13 +38,6 @@ final class MobileToolsHomeViewController: UIViewController {
             icon:"waveform",
             id:"tools.devices"
         ) { [weak self] in self?.presentSheet(LianaGuideViewController()) })
-
-        stack.addArrangedSubview(LianaActionRow(
-            title:"本地密码库",
-            subtitle:"Bitwarden / 1Password / KeePass 导入，Face ID 解锁，键盘 120 秒授权",
-            icon:"key.horizontal",
-            id:"tools.vault"
-        ) { [weak self] in self?.presentSheet(PasswordVaultViewController()) })
 
         let licenses = LianaUI.button("开源代码与许可", role:.plain, id:"tools.licenses") {
             UIApplication.shared.open(URL(string:"https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor")!)

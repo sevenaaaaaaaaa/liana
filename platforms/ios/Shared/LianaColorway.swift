@@ -120,19 +120,19 @@ enum LianaColorway: String, CaseIterable, Codable {
     func color(_ role: Role, dark: Bool) -> UIColor {
         let hex: UInt32
         switch (self, role) {
-        case (.mist, .background): hex = dark ? 0x101112 : 0xF5F5F2
-        case (.mist, .card): hex = dark ? 0x1B1D1F : 0xFFFFFF
-        case (.mist, .soft): hex = dark ? 0x282A2C : 0xECEDE9
-        case (.mist, .ink): hex = dark ? 0xF3F3EF : 0x191B1D
-        case (.mist, .muted): hex = dark ? 0xB3B7B9 : 0x64686A
-        case (.mist, .stroke): hex = dark ? 0x3B3E40 : 0xDDDFDC
-        case (.mist, .primary): hex = dark ? 0xEDEEE9 : 0x202224
-        case (.mist, .onPrimary): hex = dark ? 0x17191B : 0xFFFFFF
-        case (.mist, .keyboard): hex = dark ? 0x17191B : 0xE5E7E6
-        case (.mist, .key): hex = dark ? 0x303335 : 0xFFFFFF
-        case (.mist, .pressed): hex = dark ? 0x505557 : 0xC4C8C7
-        case (.mist, .utility): hex = dark ? 0x222527 : 0xCFD3D1
-        case (.mist, .shadow): hex = dark ? 0x080909 : 0x9DA3A0
+        case (.mist, .background): hex = dark ? 0x101213 : 0xF5F6F7
+        case (.mist, .card): hex = dark ? 0x1B1D20 : 0xFFFFFF
+        case (.mist, .soft): hex = dark ? 0x282B2F : 0xEBEEF0
+        case (.mist, .ink): hex = dark ? 0xF3F4F6 : 0x181B1E
+        case (.mist, .muted): hex = dark ? 0xA8B0B8 : 0x5D646B
+        case (.mist, .stroke): hex = dark ? 0x35393E : 0xD8DCE0
+        case (.mist, .primary): hex = dark ? 0x55C4A6 : 0x1C5D4E
+        case (.mist, .onPrimary): hex = dark ? 0x0E1A16 : 0xFFFFFF
+        case (.mist, .keyboard): hex = dark ? 0x1A1B1E : 0xD4D7DC
+        case (.mist, .key): hex = dark ? 0x46484C : 0xFFFFFF
+        case (.mist, .pressed): hex = dark ? 0x5F6268 : 0xC6CBD3
+        case (.mist, .utility): hex = dark ? 0x303236 : 0xB8BDC6
+        case (.mist, .shadow): hex = dark ? 0x050607 : 0x8A8F99
         case (.graphite, .background): hex = dark ? 0x0E0E0E : 0xF6F6F6
         case (.graphite, .card): hex = dark ? 0x191919 : 0xFFFFFF
         case (.graphite, .soft): hex = dark ? 0x262626 : 0xE9E9E9

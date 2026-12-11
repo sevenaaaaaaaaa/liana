@@ -51,7 +51,7 @@ enum ToolbarEntryID: String, Codable, CaseIterable, Equatable {
     case settings
 
     static let maxPinned = 6
-    static let defaultPinned: [ToolbarEntryID] = [.emoji, .clipboard, .voice, .phrases, .translate]
+    static let defaultPinned: [ToolbarEntryID] = [.emoji, .clipboard, .voice, .phrases]
 
     var symbol: String {
         switch self {
@@ -176,11 +176,15 @@ struct KeyboardPreferences: Codable, Equatable {
     var inlineMarkedText: Bool = true
     /// L1 顶栏固定快捷入口（0–6 个，可自由增删和调整顺序）。
     var toolbarEntries: [ToolbarEntryID] = ToolbarEntryID.defaultPinned
+    /// 选词上屏后在顶栏展示离线多源链式联想词（点击即上屏并继续联想）。
+    var predictionsEnabled: Bool = true
+    /// 启用的官方领域词包 ID（对应随包打包的 DictPacks/<id>.tsv）。
+    var enabledDictPacks: [String] = []
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case keyHeight, width, alignment, candidateFont, bottomPadding, entryPosition, nineKeyLayout, gestureHold, symbolRows, inlineMarkedText, toolbarEntries
+        case keyHeight, width, alignment, candidateFont, bottomPadding, entryPosition, nineKeyLayout, gestureHold, symbolRows, inlineMarkedText, toolbarEntries, predictionsEnabled, enabledDictPacks
     }
 
     // 手写 init(from:)：新增字段只做 decodeIfPresent，旧快照仍能恢复其余手感设置。
@@ -197,6 +201,8 @@ struct KeyboardPreferences: Codable, Equatable {
         symbolRows = KeyboardSymbols.sanitize(try values.decodeIfPresent([String].self, forKey: .symbolRows) ?? KeyboardSymbols.defaultRows)
         inlineMarkedText = try values.decodeIfPresent(Bool.self, forKey: .inlineMarkedText) ?? true
         toolbarEntries = ToolbarEntryID.sanitize(try values.decodeIfPresent([ToolbarEntryID].self, forKey: .toolbarEntries) ?? ToolbarEntryID.defaultPinned)
+        predictionsEnabled = try values.decodeIfPresent(Bool.self, forKey: .predictionsEnabled) ?? true
+        enabledDictPacks = try values.decodeIfPresent([String].self, forKey: .enabledDictPacks) ?? []
     }
 
     mutating func normalize() {

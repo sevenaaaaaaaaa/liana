@@ -168,21 +168,23 @@ final class KeyboardSurfaceView: UIView {
     private var repeatTimers: [ObjectIdentifier: Timer] = [:]
     private var repeatDelayTimers: [ObjectIdentifier: Timer] = [:]
     private var cachedRects: [KeyHitRect<ObjectIdentifier>] = []
+    private var layoutCacheValid = false
     private lazy var calloutView: UIView = {
         let box = UIView()
         box.isUserInteractionEnabled = false
         box.isHidden = true
         box.layer.cornerCurve = .continuous
-        box.layer.cornerRadius = 10
+        box.layer.cornerRadius = 11
+        box.layer.borderWidth = 0.5
         box.layer.shadowColor = UIColor.black.cgColor
-        box.layer.shadowOpacity = 0.22
-        box.layer.shadowRadius = 6
-        box.layer.shadowOffset = CGSize(width: 0, height: 2)
+        box.layer.shadowOpacity = 0.18
+        box.layer.shadowRadius = 8
+        box.layer.shadowOffset = CGSize(width: 0, height: 3)
         box.accessibilityIdentifier = "key.callout"
         let label = UILabel()
         label.tag = 1
         label.textAlignment = .center
-        label.font = .systemFont(ofSize: 28, weight: .medium)
+        label.font = .systemFont(ofSize: 30, weight: .regular)
         label.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(label)
         NSLayoutConstraint.activate([
@@ -202,6 +204,15 @@ final class KeyboardSurfaceView: UIView {
         isMultipleTouchEnabled = true
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutCacheValid = false
+    }
+
+    func invalidateKeyRectCache() {
+        layoutCacheValid = false
+    }
+
     /// 键盘重建后清理旧触摸状态，避免残留定时器或高亮。
     func resetTouchTracking() {
         for (_, timer) in repeatTimers { timer.invalidate() }
@@ -219,6 +230,7 @@ final class KeyboardSurfaceView: UIView {
         startTimes.removeAll()
         startPoints.removeAll()
         cachedRects.removeAll()
+        layoutCacheValid = false
         hideCallout()
     }
 
@@ -236,15 +248,16 @@ final class KeyboardSurfaceView: UIView {
             host.addSubview(calloutView)
         }
         calloutView.backgroundColor = LianaPalette.key
+        calloutView.layer.borderColor = LianaPalette.stroke.resolvedColor(with: traitCollection).cgColor
         if let label = calloutView.viewWithTag(1) as? UILabel {
             label.text = title
             label.textColor = LianaPalette.ink
         }
         let rect = button.convert(button.bounds, to: host)
-        let bubbleW = max(46, rect.width + 14)
+        let bubbleW = max(48, rect.width + 16)
         let bubbleH: CGFloat = 52
         let x = min(max(4, rect.midX - bubbleW / 2), host.bounds.width - bubbleW - 4)
-        let y = max(2, rect.minY - bubbleH - 4)
+        let y = max(2, rect.minY - bubbleH - 5)
         calloutView.frame = CGRect(x: x, y: y, width: bubbleW, height: bubbleH)
         calloutView.isHidden = false
         host.bringSubviewToFront(calloutView)
@@ -449,6 +462,9 @@ final class KeyboardSurfaceView: UIView {
     }
 
     private func collectKeyRects() -> [KeyHitRect<ObjectIdentifier>] {
+        if layoutCacheValid, !cachedRects.isEmpty {
+            return cachedRects
+        }
         var rects: [KeyHitRect<ObjectIdentifier>] = []
         var map: [ObjectIdentifier: UIButton] = [:]
         func walk(_ view: UIView) {
@@ -469,6 +485,7 @@ final class KeyboardSurfaceView: UIView {
         for sub in subviews { walk(sub) }
         buttonByID = map
         cachedRects = rects
+        layoutCacheValid = !rects.isEmpty
         return rects
     }
 }

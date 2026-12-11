@@ -31,6 +31,11 @@ struct KeyboardConfigSnapshot: Codable, Equatable {
     var symbolRows: [String]?
     var toolbarEntries: [String]?
 
+    // 候选、联想与词库
+    var predictionsEnabled: Bool?
+    var enabledDictPacks: [String]?
+    var dictRevision: Int?
+
     // 双语与云端翻译
     var bilingualOn: Bool?
     var translationTarget: String?
@@ -56,6 +61,9 @@ struct KeyboardConfigSnapshot: Codable, Equatable {
         haptics: Bool? = nil,
         symbolRows: [String]? = nil,
         toolbarEntries: [String]? = nil,
+        predictionsEnabled: Bool? = nil,
+        enabledDictPacks: [String]? = nil,
+        dictRevision: Int? = nil,
         bilingualOn: Bool? = nil,
         translationTarget: String? = nil,
         cloudEnabled: Bool? = nil,
@@ -79,6 +87,9 @@ struct KeyboardConfigSnapshot: Codable, Equatable {
         self.haptics = haptics
         self.symbolRows = symbolRows
         self.toolbarEntries = toolbarEntries
+        self.predictionsEnabled = predictionsEnabled
+        self.enabledDictPacks = enabledDictPacks
+        self.dictRevision = dictRevision
         self.bilingualOn = bilingualOn
         self.translationTarget = translationTarget
         self.cloudEnabled = cloudEnabled

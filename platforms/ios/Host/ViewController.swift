@@ -45,10 +45,14 @@ final class ViewController: UIViewController, UITextViewDelegate {
         NSLayoutConstraint.activate([placeholder.leadingAnchor.constraint(equalTo:testInput.leadingAnchor,constant:14),placeholder.trailingAnchor.constraint(lessThanOrEqualTo:testInput.trailingAnchor,constant:-14),placeholder.topAnchor.constraint(equalTo:testInput.topAnchor,constant:14)])
         stack.addArrangedSubview(LianaUI.card([LianaUI.label("试试真实输入",size:17,weight:.semibold),LianaUI.label("点输入框，长按地球键切换到松萝。",size:13,muted:true),testInput]))
 
-        let tools = LianaActionTile(title:"输入工具",subtitle:"语音 · 词库 · 表情",icon:"square.grid.2x2",primary:true,id:"mobile.tools") { [weak self] in self?.showTools() }
-        let mac = LianaActionTile(title:"连接 Mac",subtitle:"文件与文字，轻松互传",icon:"laptopcomputer",id:"mac.open") { [weak self] in self?.showMacLink() }
-        let actions = UIStackView(arrangedSubviews:[tools,mac]); actions.distribution = .fillEqually; actions.spacing = 12
-        stack.addArrangedSubview(actions)
+        let settingsTile = LianaActionTile(title: "键盘设置", subtitle: "外观 · 布局 · 联想词", icon: "slider.horizontal.3", primary: true, id: "home.settings") { [weak self] in self?.presentSheet(KeyboardSettingsViewController()) }
+        let dictTile = LianaActionTile(title: "词库管理", subtitle: "领域词包 · .scel 导入", icon: "books.vertical", id: "home.dicts") { [weak self] in self?.presentSheet(DictManagerViewController()) }
+        let row1 = UIStackView(arrangedSubviews: [settingsTile, dictTile]); row1.distribution = .fillEqually; row1.spacing = 12
+
+        let tools = LianaActionTile(title: "实用工具", subtitle: "语音 · 短语 · 密码库", icon: "square.grid.2x2", id: "mobile.tools") { [weak self] in self?.showTools() }
+        let mac = LianaActionTile(title: "连接 Mac", subtitle: "文件与文字，隔空互传", icon: "laptopcomputer", id: "mac.open") { [weak self] in self?.showMacLink() }
+        let row2 = UIStackView(arrangedSubviews: [tools, mac]); row2.distribution = .fillEqually; row2.spacing = 12
+        stack.addArrangedSubview(LianaUI.vertical([row1, row2], spacing: 12))
 
         // 键盘预览是「看看效果」，不是上手步骤：放到工具入口之后
         stack.addArrangedSubview(LianaUI.card([previewTop,preview],spacing:12))

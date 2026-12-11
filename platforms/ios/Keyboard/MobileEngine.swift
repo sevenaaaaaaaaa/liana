@@ -54,6 +54,10 @@ final class MobileEngine {
     enum Action {
         case feed(String), backspace, space, enter, literal(String), clear
         case select(Int, raw: String, text: String)
+        case selectPrediction(String)
+        case clearPredictions
+        case predictionsEnabled(Bool)
+        case reloadDictionaries(URL?)
         case filterT9Syllable(String?)
         case mode(String), traditional(Bool), save, importWords([MobileWord])
         case forget(String), resetLearning
@@ -64,6 +68,7 @@ final class MobileEngine {
         var raw = ""
         var preedit = ""
         var candidates: [String] = []
+        var predictions: [String] = []
         var learnedWords: Set<String> = []
         var t9Syllables: [String] = []
         var selectedT9Syllable: String? = nil
@@ -119,9 +124,16 @@ final class MobileEngine {
     private var singleCharacterCache: [String: String] = [:]
     /// 最近上屏内容尾部（最多 4 个字），用于「去/在/叫/老师…」的上下文重排。
     private var lastCommittedTail = ""
+    private var predictionsEnabled = true
+    private var activePredictions: [String] = []
 
-    /// 候选深度：候选条可横向滚动；会话仍只保留 9 个原始索引。
-    private static let candidateLimit = 24
+    /// 候选深度：候选条支持横向滑动 + 一键展开多行网格，放宽到 60 条以便同音字和长句充分展开。
+    private static let candidateLimit = 60
+    private static let predictionLimit: UInt32 = 16
+
+    func configureLayersDirectory(_ url: URL) {
+        queue.async { [self] in self.layers = url }
+    }
 
     private static let placeContexts = ["出差到", "住在", "飞往", "去", "到", "在", "回", "从", "往", "来", "驻"]
     private static let personContexts = ["老师", "同学", "同事", "叫", "是", "找"]
@@ -157,6 +169,7 @@ final class MobileEngine {
                 switch action {
                 case .mode(let value):
                     recentCommit = nil
+                    activePredictions = []
                     committed = commitAll()
                     save()
                     if let session { liana_free(session) }; session = nil
@@ -164,6 +177,7 @@ final class MobileEngine {
                     if !["wubi", "handwriting"].contains(mode) { createSession(sessionMode: mode == "t9" ? "pinyin" : mode) }
                 case .feed(let text):
                     recentCommit = nil
+                    activePredictions = []
                     if externalComposition { committed = commitAll() }
                     if ["t9", "wubi"].contains(mode) {
                         if mode == "wubi", raw.count >= 4 { committed = commitAll() }
@@ -176,6 +190,7 @@ final class MobileEngine {
                         raw += text.lowercased()
                     }
                 case .backspace:
+                    activePredictions = []
                     if externalComposition { raw = ""; choices = []; externalComposition = false; recentCommit = nil }
                     else if mode == "t9", t9SyllableFilter != nil { t9SyllableFilter = nil }
                     else if raw.isEmpty {
@@ -218,8 +233,30 @@ final class MobileEngine {
                     } else if priorRaw.isEmpty {
                         recentCommit = nil
                     }
-                case .literal(let text): recentCommit = nil; committed = commitAll() + text
-                case .clear: recentCommit = nil; raw = ""; t9SyllableFilter = nil; choices = []; externalComposition = false; lastCommittedTail = ""; if let session { liana_clear(session) }
+                case .literal(let text): recentCommit = nil; activePredictions = []; committed = commitAll() + text
+                case .clear: recentCommit = nil; activePredictions = []; raw = ""; t9SyllableFilter = nil; choices = []; externalComposition = false; lastCommittedTail = ""; if let session { liana_clear(session) }
+                case .selectPrediction(let text):
+                    recentCommit = nil
+                    if !text.isEmpty {
+                        committed = text
+                        if let session {
+                            _ = liana_record_commit(session, text)
+                        }
+                    }
+                case .clearPredictions:
+                    activePredictions = []
+                case .predictionsEnabled(let enabled):
+                    predictionsEnabled = enabled
+                    if !enabled { activePredictions = [] }
+                case .reloadDictionaries(let directory):
+                    if let directory { layers = directory }
+                    let folder = layers ?? MobileLexicon.directory.appendingPathComponent("dicts")
+                    let base = bundle.url(forResource: "base", withExtension: "ifd")?.path
+                    if let session {
+                        _ = liana_reload_dict(session, base, folder.path)
+                    } else if !["wubi", "handwriting"].contains(mode) {
+                        createSession(sessionMode: mode == "t9" ? "pinyin" : mode)
+                    }
                 case .filterT9Syllable(let syllable):
                     if mode == "t9", let syllable, !syllable.isEmpty {
                         let normalized = syllable.lowercased()
@@ -234,7 +271,7 @@ final class MobileEngine {
                     if externalComposition, raw == expected {
                         committed = text; database().learn(text, raw: raw); learnedCache = nil
                         raw = ""; t9SyllableFilter = nil; choices = []; externalComposition = false
-                        if let session { liana_clear(session) }
+                        if let session { _ = liana_record_commit(session, text); liana_clear(session) }
                     } else if raw == expected, choices.indices.contains(index), choices[index].text == text { committed = select(index) }
                     else if raw.hasPrefix(expected), !expected.isEmpty {
                         // A new key may have reached the worker while an older candidate
@@ -245,6 +282,7 @@ final class MobileEngine {
                             database().learn(text, raw: expected)
                             learnedCache = nil
                             composerCache?.invalidateCache()
+                            if let session { _ = liana_record_commit(session, text); liana_clear(session) }
                             raw = suffix
                             t9SyllableFilter = nil
                             choices = []
@@ -253,7 +291,7 @@ final class MobileEngine {
                             for c in expected { _ = liana_feed(session, String(c)) }
                             refresh()
                             if let match = choices.firstIndex(where: { $0.text == text }) { committed = select(match) }
-                            else { committed = text; liana_clear(session) }
+                            else { committed = text; _ = liana_record_commit(session, text); liana_clear(session) }
                             for c in suffix { _ = liana_feed(session, String(c)) }
                         } else { committed = text; raw = suffix; choices = [] }
                     }
@@ -298,9 +336,37 @@ final class MobileEngine {
                 }
                 if !committed.isEmpty { noteCommitted(committed) }
                 if deletes > 0 { dropCommitted(deletes) }
-                if case .glide = action { decoded = Snapshot(raw: raw, preedit: raw, candidates: choices.map(\.text), learnedWords: learnedCandidates(for: choices.map(\.text))) }
-                else if mode == "handwriting" { decoded = Snapshot(raw: raw, preedit: raw, candidates: choices.map(\.text), learnedWords: learnedCandidates(for: choices.map(\.text))) }
-                else { refresh() }
+                if case .glide = action {
+                    activePredictions = []
+                    decoded = Snapshot(raw: raw, preedit: raw, candidates: choices.map(\.text), predictions: [], learnedWords: learnedCandidates(for: choices.map(\.text)))
+                } else if mode == "handwriting" {
+                    if !committed.isEmpty, raw.isEmpty {
+                        activePredictions = fetchPredictions(after: committed)
+                    } else if !raw.isEmpty {
+                        activePredictions = []
+                    }
+                    decoded = Snapshot(raw: raw, preedit: raw, candidates: choices.map(\.text), predictions: activePredictions, learnedWords: learnedCandidates(for: choices.map(\.text)))
+                } else {
+                    refresh()
+                    // 当本次操作产生了实际词条上屏，且当前缓冲已清空，自动拉取离线多源链式联想词。
+                    if raw.isEmpty, choices.isEmpty {
+                        switch action {
+                        case .select, .selectPrediction, .space:
+                            if shouldPredict(after: committed) {
+                                activePredictions = fetchPredictions(after: committed)
+                            } else {
+                                activePredictions = []
+                            }
+                        case .clearPredictions, .clear, .backspace, .enter, .literal, .mode, .resetLearning:
+                            activePredictions = []
+                        default:
+                            break
+                        }
+                    } else {
+                        activePredictions = []
+                    }
+                    decoded.predictions = activePredictions
+                }
                 if let message { decoded.message = message }
                 let update = Update(sequence: number, document: document, snapshot: decoded, committed: committed, deletes: deletes, undoneCommit: undoneCommit)
                 DispatchQueue.main.async { [weak self] in self?.onUpdate?(update) }
@@ -401,7 +467,7 @@ final class MobileEngine {
                 raw = object["raw"] as? String ?? ""
                 preedit = object["preedit"] as? String ?? raw
                 let candidates = object["candidates"] as? [[String: Any]] ?? []
-                sessionChoices = candidates.prefix(9).enumerated().compactMap { index, item in
+                sessionChoices = candidates.prefix(Self.candidateLimit).enumerated().compactMap { index, item in
                     (item["text"] as? String).map { ($0, index) }
                 }
             }
@@ -511,17 +577,17 @@ final class MobileEngine {
                                     liana_free_string(pointer)
                                     if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                                        let items = object["candidates"] as? [[String: Any]] {
-                                        for item in items.prefix(6) {
+                                        for item in items.prefix(12) {
                                             if let text = item["text"] as? String { lmCandidates.append(text) }
                                         }
                                     }
                                 }
-                                if lmCandidates.count >= 10 { break }
+                                if lmCandidates.count >= 24 { break }
                             }
                             _ = liana_clear(session)
                             for text in lmCandidates { add(text, nil) }
                         }
-                        for word in database().exactRankedWithCode(filter, kind: "pinyin", limit: 9) {
+                        for word in database().exactRankedWithCode(filter, kind: "pinyin", limit: 24) {
                             add(word.word, nil, learned: word.learned)
                         }
                         let remReading = composer().reading(remDigits, kind: "t9") ?? ""
@@ -542,12 +608,12 @@ final class MobileEngine {
                                 liana_free_string(pointer)
                                 if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                                    let items = object["candidates"] as? [[String: Any]] {
-                                    for item in items.prefix(6) {
+                                    for item in items.prefix(12) {
                                         if let text = item["text"] as? String { lmCandidates.append(text) }
                                     }
                                 }
                             }
-                            if lmCandidates.count >= 12 { break }
+                            if lmCandidates.count >= 24 { break }
                         }
                         _ = liana_clear(session)
                         for text in lmCandidates { add(text, nil) }
@@ -606,7 +672,7 @@ final class MobileEngine {
                     firstSyllable = PinyinSyllables.split(pinyin, extra: syllableTable())?.first
                 }
                 if let first = firstSyllable {
-                    for word in database().exactRankedWithCode(first, kind: "pinyin", limit: 9) {
+                    for word in database().exactRankedWithCode(first, kind: "pinyin", limit: 30) {
                         add(word.word, nil)
                     }
                 }
@@ -678,6 +744,37 @@ final class MobileEngine {
     private func noteCommitted(_ text: String) {
         guard !text.isEmpty else { return }
         lastCommittedTail = String((lastCommittedTail + text).suffix(4))
+    }
+
+    /// 仅对实际词条上屏（包含中文/假名/韩文）触发离线联想，纯空格/换行/标点/纯 ASCII 不触发。
+    private func shouldPredict(after committed: String) -> Bool {
+        guard predictionsEnabled, !committed.isEmpty else { return false }
+        return committed.unicodeScalars.contains { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value)
+                || (0x3400...0x4DBF).contains(scalar.value)
+                || (0x3040...0x30FF).contains(scalar.value)
+                || (0xAC00...0xD7AF).contains(scalar.value)
+        }
+    }
+
+    /// 拉取离线多源联想词（用户二元组 + 词典扩展词 + LMC2 搭配模型）。
+    private func fetchPredictions(after committed: String) -> [String] {
+        guard predictionsEnabled, let session else { return [] }
+        guard let pointer = liana_predictions_json(session, Self.predictionLimit) else { return [] }
+        let data = Data(String(cString: pointer).utf8)
+        liana_free_string(pointer)
+        guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        var result: [String] = []
+        var seen = Set<String>()
+        for item in items {
+            guard let text = item["text"] as? String,
+                  !text.isEmpty,
+                  text != committed,
+                  !CandidateNoiseFilter.isMixedScript(text),
+                  seen.insert(text).inserted else { continue }
+            result.append(text)
+        }
+        return result
     }
 
     /// 删除已上屏文字后同步裁掉尾部，避免上下文错位。

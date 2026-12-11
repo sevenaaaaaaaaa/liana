@@ -92,10 +92,10 @@ final class LianaEngine {
 
     /// 目标语言候选（「打中文，候选里直接出英文」）。
     ///
-    /// 默认打开 `en`：中文候选仍排第一，英文词义只追加在候选栏末尾。
+    /// 默认关闭 `off`：日常保持纯中文候选不干扰选词；用户可在设置开启或快速连按三下 `l` 切换。
     func applyTargetLanguage() {
         guard let handle else { return }
-        let code = UserDefaults.standard.string(forKey: "liana.targetLanguage") ?? "en"
+        let code = UserDefaults.standard.string(forKey: "liana.targetLanguage") ?? "off"
         code.withCString { _ = liana_set_target_language(handle, $0) }
         invalidateComposition()
     }

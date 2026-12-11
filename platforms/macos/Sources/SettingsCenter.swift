@@ -773,6 +773,8 @@ struct OverviewPage: View {
                 Divider().opacity(0.5)
                 ShortcutRow(keys: "a a", title: "网址 / 表情模式", detail: "浏览器里连按两下 a 进网址模式，聊天工具里进表情")
                 Divider().opacity(0.5)
+                ShortcutRow(keys: "l l l", title: "多语言候选开关", detail: "中文模式下快速连按三下 l，随时开启或关闭候选栏英文词义对照")
+                Divider().opacity(0.5)
                 ShortcutRow(keys: "u…", title: "符号输入", detail: "u 开头检索符号，如 uduihao → ✓")
                 Divider().opacity(0.5)
                 ShortcutRow(keys: "uu…", title: "拆字输入", detail: "不会读的字按部件拼音拼：uuriyue → 明、uuyu yang → 鲜")
@@ -971,8 +973,8 @@ struct InputPage: View {
                     )
                 }
                 ToggleRow(
-                    title: "中文候选栏附带英文词义",
-                    detail: "打中文时在候选末尾追加对应英文词（标有 EN 标签），关闭后保持纯中文候选",
+                    title: "多语言候选（中文附带英文词义）",
+                    detail: "默认关闭。开启后打中文时在候选末尾追加对应英文词（标有 EN 标签）；日常可在中文模式下快速连按三下 l 随时开关",
                     isOn: model.binding({ CandidatePreferences.targetLanguageEnglish }, { CandidatePreferences.targetLanguageEnglish = $0 })
                 )
             }

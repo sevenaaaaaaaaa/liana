@@ -49,6 +49,8 @@ final class LianaInputController: IMKInputController {
     private var openSingleQuote = true
     /// 连按两下 `a` 的手势：上一次按 a 的时间（系统 uptime）。
     private var lastAAt: TimeInterval = 0
+    /// 快速连按三下 `l` 开关多语言候选（中文附带英文词义）。
+    private var multiLangTap = TripleTapKeyDetector(targetKey: "l", maxInterval: 0.35)
     /// 网址模式：所有按键直通系统，Esc 退出。
     private var urlMode = false
     /// 表情模式（斗图）之前的中文模式，Esc 时恢复。
@@ -395,6 +397,7 @@ final class LianaInputController: IMKInputController {
     private func applyMode(_ id: String, announce: Bool, learn: Bool = true) {
         guard let mode = LianaMode(rawValue: id) else { return }
         modeBeforeEmoji = nil
+        multiLangTap.reset()
         engine.setMode(id)
         if mode.isChinese { lastChineseMode = mode }
         persist(mode: mode)
@@ -1148,6 +1151,7 @@ final class LianaInputController: IMKInputController {
     }
 
     private func toggleLanguage() {
+        multiLangTap.reset()
         let current = LianaMode(rawValue: engine.mode) ?? .pinyin
         let next: LianaMode
         if current.isChinese {
@@ -1448,6 +1452,7 @@ final class LianaInputController: IMKInputController {
 
         // 连按两下 a：浏览器 → 网址模式；聊天工具 → 表情模式（斗图）。
         if chars == "a", !event.isARepeat, !shiftHeld {
+            multiLangTap.reset()
             let now = ProcessInfo.processInfo.systemUptime
             if engine.composition.raw == "a", now - lastAAt < 0.3 {
                 lastAAt = 0
@@ -1468,6 +1473,32 @@ final class LianaInputController: IMKInputController {
                 return true
             }
             lastAAt = now
+        }
+
+        // 中文模式下快速连按三下 l：切换多语言候选（候选栏附带英文词义），默认关闭，按需即开即关。
+        let activeMode = LianaMode(rawValue: engine.mode) ?? .pinyin
+        if activeMode.isChinese, !shiftHeld, flags.intersection([.command, .control, .option]).isEmpty {
+            if multiLangTap.process(
+                key: chars,
+                isRepeat: event.isARepeat,
+                rawBuffer: engine.composition.raw,
+                now: ProcessInfo.processInfo.systemUptime
+            ) {
+                engine.clear()
+                clearMarkedText(client)
+                clearPredictions(hideWindow: true)
+                window.hide()
+                let enabled = !CandidatePreferences.targetLanguageEnglish
+                CandidatePreferences.targetLanguageEnglish = enabled
+                GlassToast.shared.show(
+                    enabled ? "多语言对照已开启（候选附带英文）" : "多语言对照已关闭（纯中文候选）",
+                    symbol: "globe",
+                    duration: 1.8
+                )
+                return true
+            }
+        } else {
+            multiLangTap.reset()
         }
 
         // 按住 Shift + 字母：英文意图，直接上屏大写字母（先落掉进行中的组合）。

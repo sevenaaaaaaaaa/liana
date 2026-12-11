@@ -94,6 +94,7 @@ SWIFT_SOURCES=("$HERE/Sources/main.swift" "$HERE/Sources/Engine.swift" \
     "$HERE/Sources/FeedWindow.swift" \
     "$HERE/Sources/AppNameLexicon.swift" \
     "$HERE/Sources/DictManager.swift" \
+    "$HERE/Sources/TripleTapGesture.swift" \
     "$HERE/Sources/SentenceRerank.swift" \
     "$HERE/Sources/LianaUpdater.swift" \
     "$HERE/Sources/VRMPetView.swift" \
