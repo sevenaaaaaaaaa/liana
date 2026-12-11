@@ -57,4 +57,21 @@ enum CandidateNoiseFilter {
         }
         return output
     }
+
+    /// 九宫格数字串的「相邻双键换位（1-swap）」变体（如 64246 → 64426）。
+    /// 同长度换位精度高于补位/删位，优先于漏键纠错尝试。
+    static func digitTranspositions(_ raw: String, limit: Int = 16) -> [String] {
+        let digits = Array(raw)
+        guard digits.count >= 3, digits.count <= 24, digits.allSatisfy({ $0.isNumber }) else { return [] }
+        var output: [String] = []
+        var seen = Set<String>([raw])
+        for i in 0..<(digits.count - 1) where digits[i] != digits[i + 1] {
+            var swapped = digits
+            swapped.swapAt(i, i + 1)
+            let key = String(swapped)
+            if seen.insert(key).inserted { output.append(key) }
+            if output.count >= limit { break }
+        }
+        return output
+    }
 }

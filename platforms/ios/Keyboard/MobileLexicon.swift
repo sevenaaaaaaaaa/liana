@@ -11,12 +11,13 @@ final class MobileLexicon {
     private(set) var hasTags = false
     private var tagCache: [String: Bool] = [:]
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Keyboard", isDirectory: true)
+    static let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory).appendingPathComponent("Keyboard", isDirectory: true)
 
     init(bundle: Bundle, baseURL: URL? = nil) {
         try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         let path = Self.directory.appendingPathComponent("personal.sqlite").path
         guard sqlite3_open(path, &database) == SQLITE_OK else { return }
+        sqlite3_busy_timeout(database, 1000)
         execute("PRAGMA cache_size=-512; PRAGMA journal_mode=WAL;")
         execute("CREATE TABLE IF NOT EXISTS words(word TEXT,code TEXT,digits TEXT,freq INTEGER,kind TEXT,reading TEXT,PRIMARY KEY(word,code,kind)); CREATE INDEX IF NOT EXISTS custom_code ON words(kind,code); CREATE INDEX IF NOT EXISTS custom_digits ON words(digits); CREATE TABLE IF NOT EXISTS learned(word TEXT,code TEXT,n INTEGER,PRIMARY KEY(word,code)); CREATE INDEX IF NOT EXISTS learned_code ON learned(code);")
         execute("ALTER TABLE words ADD COLUMN reading TEXT")

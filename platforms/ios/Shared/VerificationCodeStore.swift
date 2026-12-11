@@ -76,23 +76,20 @@ enum VerificationCodeStore {
     }
 
     private static let patterns: [NSRegularExpression] = [
-        force(#"G-([0-9]{4,8})"#),
-        force(#"(?<!\d)([0-9]{4,8})\s*(?:[，,。：:\s]*)(?:是您?的)?\s*(?:验证码|校验码|动态码|code|OTP)"#),
-        force(#"(?:验证码|校验码|动态码|code|OTP)\s*(?:[为是：:\s]|is)?\s*([0-9]{4,8})"#),
-        force(#"(?<!\d)([0-9]{4,6})(?!\d)"#),
-    ]
-
-    private static func force(_ pattern: String) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-    }
+        #"G-([0-9]{4,8})"#,
+        #"(?<!\d)([0-9]{4,8})\s*(?:[，,。：:\s]*)(?:是您?的)?\s*(?:验证码|校验码|动态码|code|OTP)"#,
+        #"(?:验证码|校验码|动态码|code|OTP)\s*(?:[为是：:\s]|is)?\s*([0-9]{4,8})"#,
+        #"(?<!\d)([0-9]{4,6})(?!\d)"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
     private static func firstMatch(pattern: NSRegularExpression, in value: String) -> String? {
         let range = NSRange(value.startIndex..., in: value)
-        guard let result = pattern.firstMatch(in: value, options: [], range: range),
-              result.numberOfRanges > 1, result.range(at: 1).location != NSNotFound,
-              let swiftRange = Range(result.range(at: 1), in: value) else { return nil }
-        let candidate = String(value[swiftRange])
-        guard candidate.count >= 4, Set(candidate).count > 1 else { return nil }
-        return candidate
+        for result in pattern.matches(in: value, options: [], range: range) {
+            guard result.numberOfRanges > 1, result.range(at: 1).location != NSNotFound,
+                  let swiftRange = Range(result.range(at: 1), in: value) else { continue }
+            let candidate = String(value[swiftRange])
+            if candidate.count >= 4, Set(candidate).count > 1 { return candidate }
+        }
+        return nil
     }
 }

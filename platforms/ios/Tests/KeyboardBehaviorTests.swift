@@ -3,6 +3,8 @@ import UIKit
 
 private final class MemoryDocument: NSObject, UITextDocumentProxy {
     var text = ""
+    var markedText: String?
+    var unmarkCount = 0
     var events: [String] = []
     var hasText: Bool { !text.isEmpty }
     var documentContextBeforeInput: String? { text }
@@ -10,17 +12,23 @@ private final class MemoryDocument: NSObject, UITextDocumentProxy {
     var selectedText: String? { nil }
     var documentInputMode: UITextInputMode? { nil }
     var documentIdentifier = UUID()
+    var keyboardAppearance: UIKeyboardAppearance = .default
+    var keyboardType: UIKeyboardType = .default
+    var returnKeyType: UIReturnKeyType = .default
+    var isSecureTextEntry: Bool = false
     var deletes = 0
-    func insertText(_ value: String) { text += value; events.append("insert:" + value) }
+    func insertText(_ value: String) { markedText = nil; text += value; events.append("insert:" + value) }
     func deleteBackward() { deletes += 1; if !text.isEmpty { text.removeLast() } }
     func adjustTextPosition(byCharacterOffset offset: Int) { events.append("cursor:\(offset)") }
-    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
-    func unmarkText() {}
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) { self.markedText = markedText; events.append("marked:" + markedText) }
+    func unmarkText() { markedText = nil; unmarkCount += 1; events.append("unmark") }
 }
 
 private final class FixtureKeyboard: KeyboardViewController {
     let document = MemoryDocument()
+    var simulatedNeedsGlobe = false
     override var textDocumentProxy: UITextDocumentProxy { document }
+    override var needsInputModeSwitchKey: Bool { simulatedNeedsGlobe }
 }
 
 private final class SimulatedPan: UIPanGestureRecognizer {
@@ -151,6 +159,11 @@ final class KeyboardBehaviorTests: XCTestCase {
         try tap("key.⇧", keyboard)
         try tap("key.A", keyboard)
         XCTAssertEqual(keyboard.document.text, "12€A")
+        // 全面屏默认 needsInputModeSwitchKey == false：不重复显示冗余地球键
+        XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.🌐" })
+        // 仅在系统要求地球键时展示
+        keyboard.simulatedNeedsGlobe = true
+        keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
         XCTAssertNotNil(try button("key.🌐", keyboard).image(for: .normal))
     }
 
@@ -754,16 +767,19 @@ final class KeyboardBehaviorTests: XCTestCase {
         try tap("composition.clear", keyboard)
     }
 
-    /// 九键 · 侧栏：中心 3x3、左右窄列放符号与功能键，整组在键盘宽度内且热区够大。
+    /// 九键 · 侧栏：黄金 5 列宽比（393pt 下 64|79|79|79|64）、单层 44pt 顶栏、
+    /// 右下 2 行合一「确认/发送」、左列输入态切「拼音选音轨」、全面屏去除冗余地球键。
     func testNineKeySidebarLayoutIsContainedAndComplete() throws {
         UserDefaults.standard.set("t9", forKey: "keyboard.method")
         XCTAssertEqual(KeyboardPreferences.load().nineKeyLayout, .sidebar)
         let keyboard = fixture()
-        for width: CGFloat in [320, 375, 430] {
+        XCTAssertEqual(keyboard.view.backgroundColor, .clear, "键盘底色必须透明以承接系统原生圆角容器")
+        for width: CGFloat in [320, 375, 393, 430] {
             keyboard.view.frame = CGRect(x: 0, y: 0, width: width, height: keyboard.view.intrinsicContentSize.height)
             keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
             let height = keyboard.view.bounds.height
-            for title in ["1 · 符号", "2 ABC", "5 JKL", "9 WXYZ", "，", "。", "？！", "⌫", "⏎", "清空", "中", "🌐", "空格"] {
+            XCTAssertLessThanOrEqual(height, 265, "单层 44pt 顶栏下总高应 ≤ 265pt，避免压扁按键")
+            for title in ["1 · 符号", "2 ABC", "5 JKL", "9 WXYZ", "，", "。", "？！", "⌫", "重输", "⏎", "符号", "123", "中", "空格"] {
                 let key = try button("key." + title, keyboard)
                 let rect = key.convert(key.bounds, to: keyboard.view)
                 XCTAssertGreaterThanOrEqual(rect.minX, -0.5, "key.\(title) 左越界")
@@ -778,15 +794,41 @@ final class KeyboardBehaviorTests: XCTestCase {
             let middle = try button("key.5 JKL", keyboard)
             let main = middle.convert(middle.bounds, to: keyboard.view).width
             XCTAssertLessThan(side, main, "侧栏必须窄于主键")
+            if width == 393 {
+                XCTAssertEqual(side, 64, accuracy: 0.5, "393pt 屏宽两侧列宽应为 64pt")
+                XCTAssertEqual(main, 79, accuracy: 0.5, "393pt 屏宽中间三列宽应为 79pt")
+            }
+            let confirm = try button("key.⏎", keyboard)
+            let confirmRect = confirm.convert(confirm.bounds, to: keyboard.view)
+            XCTAssertGreaterThanOrEqual(confirmRect.height, 96, "右下确认键应为 2 行合并高度（~97.5pt）")
             attachScreenshot("iPhone-nine-key-sidebar-\(Int(width))", keyboard)
         }
-        // 工具键已移除（入口只在顶栏），九键也没有独立 123。
+        // 工具键已移除（入口只在顶栏），全面屏下不重复展示冗余地球键。
         XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.工具" })
-        XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.123" })
-        // 中间仍是标准 3x3，点 5 进入九宫格组合。
-        try tap("key.5 JKL", keyboard)
-        XCTAssertFalse(candidateTitles(keyboard).isEmpty, "九键单键没有候选")
-        try tap("composition.clear", keyboard)
+        XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.🌐" })
+        // 暗色输入框自动同步 overrideUserInterfaceStyle
+        keyboard.document.keyboardAppearance = .dark
+        keyboard.document.returnKeyType = .send
+        keyboard.textDidChange(nil)
+        XCTAssertEqual(keyboard.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(try button("key.⏎", keyboard).title(for: .normal), "发送")
+
+        // 输入 64526（nikan/milan）：验证 markedText、左列选音轨、顶栏切候选、右下变「确认」。
+        try typeNineKey("64526", keyboard)
+        XCTAssertFalse(candidateTitles(keyboard).isEmpty, "九键输入应出候选")
+        XCTAssertEqual(try button("key.⏎", keyboard).title(for: .normal), "确认")
+        XCTAssertFalse(keyboard.document.markedText?.isEmpty ?? true, "默认应通过 setMarkedText 在输入框展示内联拼音")
+        let sylRail = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "t9.syllables" })
+        XCTAssertFalse(sylRail.isHidden, "输入态左列应切换为拼音选音轨")
+        let sylButtons = allViews(sylRail).compactMap { $0 as? UIButton }
+        XCTAssertFalse(sylButtons.isEmpty, "选音轨应列出可选首音节")
+        // 点击选音按钮筛选候选，随后点「重输」一键清空
+        UIView.performWithoutAnimation { sylButtons[0].sendActions(for: .touchUpInside) }
+        drain(keyboard)
+        try tap("key.重输", keyboard)
+        XCTAssertNil(keyboard.document.markedText, "重输后应清除 markedText")
+        XCTAssertTrue(sylRail.isHidden, "清空后左列应恢复标点条")
+
         // 左列符号与长按更多符号。
         try tap("key.，", keyboard)
         XCTAssertEqual(keyboard.document.text, "，")
@@ -846,16 +888,16 @@ final class KeyboardBehaviorTests: XCTestCase {
             XCTAssertLessThanOrEqual(rect.maxX, 375.5)
         }
         for (left, right) in zip(rects, rects.dropFirst()) { XCTAssertLessThanOrEqual(left.maxX, right.minX + 0.5) }
-        // 组合串与入口组不能重叠；手机三档宽度与 iPad 都不溢出。
+        // 单层智能顶栏：输入态快捷栏隐藏让位给候选条，清空后恢复；各宽度均不越界。
         try typePinyin("nihao", keyboard)
-        let label = try XCTUnwrap(allViews(keyboard.view).compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "composition" })
         let dock = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "layout.drag" })
+        XCTAssertTrue(dock.isHidden, "输入态单层顶栏应隐藏快捷图标，让位给候选条")
+        try tap("composition.clear", keyboard)
+        XCTAssertFalse(dock.isHidden, "空闲态应恢复快捷图标栏")
         for width: CGFloat in [320, 375, 430, 1024] {
             keyboard.view.frame = CGRect(x: 0, y: 0, width: width, height: keyboard.view.intrinsicContentSize.height)
             keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
-            let labelFrame = label.convert(label.bounds, to: keyboard.view)
             let dockFrame = dock.convert(dock.bounds, to: keyboard.view)
-            XCTAssertLessThanOrEqual(labelFrame.maxX, dockFrame.minX + 0.5, "宽度 \(Int(width)) 组合串与入口重叠")
             XCTAssertGreaterThanOrEqual(dockFrame.minX, -0.5, "宽度 \(Int(width)) 入口左越界")
             XCTAssertLessThanOrEqual(dockFrame.maxX, width + 0.5, "宽度 \(Int(width)) 入口右越界")
             for (index, rect) in rects.enumerated() {
@@ -1114,7 +1156,7 @@ final class KeyboardBehaviorTests: XCTestCase {
         XCTAssertNotNil(try button("tools.close", hand))
     }
 
-    /// 数字 1 兼作页面键；九键没有独立 123，QWERTY 保留。
+    /// 九键侧栏底行提供 123 与 1·符号双入口；经典布局与 QWERTY 均可正常切数字页并返回。
     func testNineKeyOneKeySwitchesPagesAndNoSeparateNumbersKey() throws {
         UserDefaults.standard.set("t9", forKey: "keyboard.method")
         for layout in NineKeyLayout.allCases {
@@ -1122,7 +1164,11 @@ final class KeyboardBehaviorTests: XCTestCase {
             preferences.nineKeyLayout = layout
             preferences.save()
             let keyboard = fixture()
-            XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.123" }, "\(layout) 不应有独立 123")
+            if layout == .classic {
+                XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.123" }, "classic 不应有独立 123")
+            } else {
+                XCTAssertNotNil(try button("key.123", keyboard), "sidebar 底行应提供 123 键")
+            }
             try tap("key.1 · 符号", keyboard)
             XCTAssertNil(allViews(keyboard.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "key.q" }, "\(layout) 未切到数字页")
             XCTAssertNotNil(try button("key.1", keyboard))
@@ -1240,6 +1286,407 @@ final class KeyboardBehaviorTests: XCTestCase {
         XCTAssertTrue(snippet.hasPrefix("…"))
         XCTAssertEqual(snippet.count, 11)
         XCTAssertEqual(CommandCatalog.snippet("  短文  "), "短文")
+    }
+
+    // MARK: - P1：keyboardType / returnKeyType / 横屏游戏紧凑态
+
+    func testKeyboardTypesPureNumberDecimalPhoneURLAndEmail() throws {
+        UserDefaults.standard.set("t9", forKey: "keyboard.method")
+        let keyboard = fixture()
+
+        // 1) .numberPad：纯 3x4 数字盘，无顶栏，直出数字且不进中文引擎
+        keyboard.document.keyboardType = .numberPad
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        keyboard.view.frame = CGRect(x: 0, y: 0, width: 393, height: keyboard.view.intrinsicContentSize.height)
+        keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
+        XCTAssertLessThanOrEqual(keyboard.view.bounds.height, 235, "纯数字盘应隐藏顶栏保持紧凑")
+        try tap("numpad.1", keyboard)
+        try tap("numpad.3", keyboard)
+        try tap("numpad.8", keyboard)
+        try tap("numpad.0", keyboard)
+        try tap("key.⌫", keyboard)
+        XCTAssertEqual(keyboard.document.text, "138")
+        XCTAssertNil(keyboard.document.markedText)
+
+        // 逃生口：身份证含 X 等误标 .numberPad 场景可切回常规键盘
+        try tap("numpad.escape", keyboard)
+        XCTAssertNotNil(try button("key.2 ABC", keyboard))
+
+        // 2) .decimalPad：新文档自动恢复数字盘且左下为小数点
+        keyboard.document.text = ""
+        keyboard.document.keyboardType = .decimalPad
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        try tap("numpad.1", keyboard)
+        try tap("numpad..", keyboard)
+        try tap("numpad.5", keyboard)
+        XCTAssertEqual(keyboard.document.text, "1.5")
+
+        // 3) .phonePad：支持 +*# 电话符号切换
+        keyboard.document.text = ""
+        keyboard.document.keyboardType = .phonePad
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        try tap("numpad.phoneSymbols", keyboard)
+        try tap("numpad.+", keyboard)
+        try tap("numpad.phoneSymbols", keyboard)
+        try tap("numpad.8", keyboard)
+        try tap("numpad.6", keyboard)
+        XCTAssertEqual(keyboard.document.text, "+86")
+
+        // 4) .URL 与 .emailAddress：自动切英文直出并提供 / . 或 @ . 快捷键，离开后恢复中文九键
+        keyboard.document.text = ""
+        keyboard.document.keyboardType = .URL
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        XCTAssertNotNil(try button("key./", keyboard))
+        XCTAssertNotNil(try button("key..", keyboard))
+        try tap("key.a", keyboard)
+        try tap("key..", keyboard)
+        XCTAssertEqual(keyboard.document.text, "a.")
+
+        keyboard.document.text = ""
+        keyboard.document.keyboardType = .emailAddress
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        XCTAssertNotNil(try button("key.@", keyboard))
+        try tap("key.a", keyboard)
+        try tap("key.@", keyboard)
+        XCTAssertEqual(keyboard.document.text, "a@")
+
+        keyboard.document.keyboardType = .default
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        XCTAssertNotNil(try button("key.2 ABC", keyboard), "切回普通框应恢复用户九宫格中文")
+    }
+
+    func testSecureTextEntryPrivacyIsolation() throws {
+        UserDefaults.standard.set("t9", forKey: "keyboard.method")
+        let keyboard = fixture()
+        keyboard.document.isSecureTextEntry = true
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        XCTAssertFalse(try button("clip.open", keyboard).isEnabled, "密码框必须禁用剪贴板入口")
+        try tap("key.⇧", keyboard)
+        try tap("key.A", keyboard)
+        try tap("key.b", keyboard)
+        XCTAssertEqual(keyboard.document.text, "Ab")
+        XCTAssertNil(keyboard.document.markedText, "密码框绝不能调用 setMarkedText")
+        try tap("key.⌫", keyboard)
+        XCTAssertEqual(keyboard.document.text, "A")
+        // 离开密码框恢复常规状态
+        keyboard.document.isSecureTextEntry = false
+        keyboard.document.documentIdentifier = UUID()
+        keyboard.textDidChange(nil)
+        XCTAssertTrue(try button("clip.open", keyboard).isEnabled)
+        XCTAssertNotNil(try button("key.2 ABC", keyboard))
+    }
+
+    func testReturnKeyTypeAcrossT9AndQwerty() throws {
+        // QWERTY 语义动作名 vs 默认图标
+        let qwerty = fixture()
+        XCTAssertNotNil(try button("key.⏎", qwerty).image(for: .normal))
+        for (kind, expected) in [(UIReturnKeyType.send, "发送"), (.search, "搜索"), (.go, "前往"), (.done, "完成"), (.next, "下一项")] {
+            qwerty.document.returnKeyType = kind
+            qwerty.textDidChange(nil)
+            XCTAssertEqual(try button("key.⏎", qwerty).title(for: .normal), expected)
+        }
+        qwerty.document.returnKeyType = .default
+        qwerty.textDidChange(nil)
+        XCTAssertNotNil(try button("key.⏎", qwerty).image(for: .normal))
+    }
+
+    func testLandscapeCompactGameModeHeightSafeAreaAndWidthCap() throws {
+        UserDefaults.standard.set("t9", forKey: "keyboard.method")
+        let keyboard = fixture()
+        if #available(iOS 17.0, *) { keyboard.traitOverrides.verticalSizeClass = .compact }
+        keyboard.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
+        keyboard.view.frame = CGRect(x: 0, y: 0, width: 852, height: 220)
+        keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
+        let t9Height = keyboard.view.intrinsicContentSize.height
+        XCTAssertLessThanOrEqual(t9Height, 182.5, "横屏游戏九宫格总高应 ≤ 182pt，实测 \(t9Height)")
+        keyboard.view.frame.size.height = t9Height
+        keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
+        let leftKey = try button("key.，", keyboard).convert(try button("key.，", keyboard).bounds, to: keyboard.view)
+        let rightKey = try button("key.⌫", keyboard).convert(try button("key.⌫", keyboard).bounds, to: keyboard.view)
+        XCTAssertGreaterThanOrEqual(leftKey.minX, 58.5, "横屏必须避开左侧灵动岛安全区")
+        XCTAssertLessThanOrEqual(rightKey.maxX, 852 - 58.5, "横屏必须避开右侧安全区")
+        XCTAssertLessThanOrEqual(rightKey.maxX - leftKey.minX, 461, "横屏九宫格内容宽必须封顶 ≤ 460pt")
+
+        // 横屏全键盘（模拟 932pt Pro Max 横屏）：同样 ≤ 182pt、不误触发 iPad 分体、封顶 ≤ 560pt
+        UserDefaults.standard.set("pinyin", forKey: "keyboard.method")
+        let qwerty = fixture()
+        if #available(iOS 17.0, *) {
+            qwerty.traitOverrides.verticalSizeClass = .compact
+            qwerty.traitOverrides.horizontalSizeClass = .regular
+        }
+        qwerty.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
+        qwerty.view.frame = CGRect(x: 0, y: 0, width: 932, height: 220)
+        qwerty.view.setNeedsLayout(); qwerty.view.layoutIfNeeded()
+        let qwertyH = qwerty.view.intrinsicContentSize.height
+        XCTAssertLessThanOrEqual(qwertyH, 182.5, "横屏全键盘总高应 ≤ 182pt，实测 \(qwertyH)")
+        let qRect = try button("key.q", qwerty).convert(try button("key.q", qwerty).bounds, to: qwerty.view)
+        let pRect = try button("key.p", qwerty).convert(try button("key.p", qwerty).bounds, to: qwerty.view)
+        XCTAssertGreaterThanOrEqual(qRect.minX, 58.5)
+        XCTAssertLessThanOrEqual(pRect.maxX, 932 - 58.5)
+        XCTAssertLessThanOrEqual(pRect.maxX - qRect.minX, 561, "横屏全键盘宽必须封顶 ≤ 560pt")
+
+        // 横屏纯数字盘：总高 ≤ 162pt，宽 ≤ 420pt
+        qwerty.document.keyboardType = .numberPad
+        qwerty.document.documentIdentifier = UUID()
+        qwerty.textDidChange(nil)
+        qwerty.view.setNeedsLayout(); qwerty.view.layoutIfNeeded()
+        XCTAssertLessThanOrEqual(qwerty.view.intrinsicContentSize.height, 162)
+        let n1 = try button("numpad.1", qwerty).convert(try button("numpad.1", qwerty).bounds, to: qwerty.view)
+        let n3 = try button("numpad.3", qwerty).convert(try button("numpad.3", qwerty).bounds, to: qwerty.view)
+        XCTAssertLessThanOrEqual(n3.maxX - n1.minX, 421)
+    }
+
+    // MARK: - P2：KeyboardSurfaceView 双指 Rollover + 零死区 + 1-swap 纠错 + 1.5s 撤回
+
+    func testKeyboardSurfaceRolloverZeroDeadZoneAndLiftForgiveness() throws {
+        let keyboard = fixture()
+        let surface = try XCTUnwrap(allViews(keyboard.view).compactMap { $0 as? KeyboardSurfaceView }.first)
+        XCTAssertTrue(surface.isMultipleTouchEnabled, "统一触控层必须支持多点触控")
+        XCTAssertTrue(keyboard.view.isMultipleTouchEnabled, "键盘根视图必须支持多点触控")
+
+        // 零死区：点在 q 与 w 之间的视觉缝隙，仍能准确吸附到最近按键
+        let qBtn = try button("key.q", keyboard)
+        let wBtn = try button("key.w", keyboard)
+        let qFrame = qBtn.convert(qBtn.bounds, to: surface)
+        let wFrame = wBtn.convert(wBtn.bounds, to: surface)
+        let gapPoint = CGPoint(x: (qFrame.maxX + wFrame.minX) / 2, y: qFrame.midY)
+        XCTAssertNotNil(surface.keyButton(at: gapPoint), "按键缝隙不应是触控死区")
+
+        // 0ms 按下放大气泡：单字母窄键弹出且位于键顶上方，松手即隐藏
+        surface.showCallout(for: qBtn)
+        let callout = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "key.callout" })
+        XCTAssertFalse(callout.isHidden, "单字母按下应 0ms 弹出放大气泡")
+        surface.hideCallout()
+        XCTAssertTrue(callout.isHidden)
+
+        // 纯状态机确定性验证：双指 Rollover 严序 + 18pt 抬手容差
+        var rollover = RolloverTouchEngine<Int, String>()
+        let rects = [
+            KeyHitRect(id: "n", frame: CGRect(x: 0, y: 0, width: 34, height: 46)),
+            KeyHitRect(id: "i", frame: CGRect(x: 40, y: 0, width: 34, height: 46)),
+        ]
+        var emitted: [String] = []
+        // 手指 1 按下 "n"
+        let b1 = rollover.began(touchID: 1, at: CGPoint(x: 17, y: 23), in: rects)
+        XCTAssertEqual(b1.pressedKey, "n")
+        XCTAssertTrue(b1.rolloverCommits.isEmpty)
+        // 手指 1 尚未抬起，手指 2 按下 "i"（甚至落在缝隙偏右 38pt 处）→ 立刻先结算 "n"，0ms 激活 "i"
+        let b2 = rollover.began(touchID: 2, at: CGPoint(x: 38, y: 23), in: rects)
+        emitted.append(contentsOf: b2.rolloverCommits)
+        XCTAssertEqual(b2.rolloverCommits, ["n"], "双指滚键必须先结算手指 1 的 n")
+        XCTAssertEqual(b2.pressedKey, "i")
+        // 手指 2 抬手时轻微滑出 "i" 上边缘 12pt（在 18pt 容差内）→ 仍准确提交 "i"
+        let e2 = rollover.ended(touchID: 2, at: CGPoint(x: 56, y: -12), in: rects)
+        if let c = e2.committedKey { emitted.append(c) }
+        // 手指 1 最后抬起 → 已通过 Rollover 提交，绝不重复触发
+        let e1 = rollover.ended(touchID: 1, at: CGPoint(x: 17, y: 23), in: rects)
+        XCTAssertNil(e1.committedKey)
+        XCTAssertEqual(emitted, ["n", "i"], "高速交替输入严格保序且零吞键")
+    }
+
+    func testPinyinOneSwapTranspositionAndPostCommitUndo() throws {
+        let keyboard = fixture()
+        // 1-swap 纠错：输入 nihoa 应把「你好」救回首位候选
+        try typePinyin("nihoa", keyboard)
+        XCTAssertTrue(candidateTitles(keyboard).prefix(3).contains("你好"),
+                      "nihoa 应通过 1-swap 纠错出「你好」，实际：\(candidateTitles(keyboard).prefix(5))")
+        try tap("composition.clear", keyboard)
+
+        // 邻键误触纠错：输入 nihap（o 偏按成相邻键 p）应救回「你好」
+        try typePinyin("nihap", keyboard)
+        XCTAssertTrue(candidateTitles(keyboard).prefix(3).contains("你好"),
+                      "nihap 应通过邻键纠错出「你好」，实际：\(candidateTitles(keyboard).prefix(5))")
+        try tap("composition.clear", keyboard)
+
+        // 上屏后 1.5s 内退格反悔撤回回组合态（全拼）
+        try typePinyin("nihao", keyboard)
+        XCTAssertEqual(try button("candidate.0", keyboard).title(for: .normal), "你好")
+        try tap("key.空格", keyboard)
+        XCTAssertEqual(keyboard.document.text, "你好")
+        try tap("key.⌫", keyboard)
+        XCTAssertEqual(keyboard.document.text, "", "1.5s 内退格应整词撤回刚上屏的「你好」")
+        XCTAssertEqual(try button("candidate.0", keyboard).title(for: .normal), "你好", "撤回后应恢复候选栏供重选")
+
+        // T9 同样支持 1.5s 上屏退格反悔撤回
+        UserDefaults.standard.set("t9", forKey: "keyboard.method")
+        let t9 = fixture()
+        try typeNineKey("64426", t9)
+        XCTAssertEqual(try button("candidate.0", t9).title(for: .normal), "你好")
+        try tap("key.空格", t9)
+        XCTAssertEqual(t9.document.text, "你好")
+        try tap("key.⌫", t9)
+        XCTAssertEqual(t9.document.text, "", "T9 1.5s 内退格应整词撤回并回到九键组合态")
+        XCTAssertEqual(try button("candidate.0", t9).title(for: .normal), "你好")
+    }
+
+    // MARK: - 阶段 1：L1 固定品牌键 + L2 4×2 抽屉 + 前端「定制工具栏」增删改序
+
+    func testL1BrandDrawerAndCustomizableToolbarAddRemoveReorder() throws {
+        let keyboard = fixture()
+        // L1 顶栏：左侧固定品牌键 + 默认 5 颗可定制纯图标圆钮，不重叠且不越界
+        let brand = try button("drawer.open", keyboard)
+        let dock = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "layout.drag" })
+        for width: CGFloat in [320, 375, 393, 430] {
+            keyboard.view.frame = CGRect(x: 0, y: 0, width: width, height: keyboard.view.intrinsicContentSize.height)
+            keyboard.view.setNeedsLayout(); keyboard.view.layoutIfNeeded()
+            let brandFrame = brand.convert(brand.bounds, to: keyboard.view)
+            let dockFrame = dock.convert(dock.bounds, to: keyboard.view)
+            XCTAssertGreaterThanOrEqual(brandFrame.minX, 0)
+            XCTAssertLessThanOrEqual(brandFrame.maxX, dockFrame.minX + 0.5, "宽度 \(Int(width)) 品牌键与快捷栏重叠")
+            XCTAssertLessThanOrEqual(dockFrame.maxX, width + 0.5, "宽度 \(Int(width)) 快捷栏右越界")
+        }
+        // 默认 5 颗入口都在顶栏
+        for entry in ToolbarEntryID.defaultPinned {
+            XCTAssertNotNil(try button(entry.accessibilityID, keyboard))
+        }
+
+        // 输入态品牌键与快捷栏同时让位给候选条，清空后恢复
+        try typePinyin("nihao", keyboard)
+        XCTAssertTrue(brand.isHidden)
+        XCTAssertTrue(dock.isHidden)
+        try tap("composition.clear", keyboard)
+        XCTAssertFalse(brand.isHidden)
+        XCTAssertFalse(dock.isHidden)
+
+        // 点品牌键展开 L2 4×2 抽屉，验证键盘选择子面板与定制工具栏入口
+        try tap("drawer.open", keyboard)
+        XCTAssertNotNil(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.drawer" })
+        try tap("drawer.tile.methodPicker", keyboard)
+        XCTAssertNotNil(allViews(keyboard.view).first { $0.accessibilityIdentifier == "drawer.methodPicker" })
+        try tap("drawer.method.t9", keyboard)
+        XCTAssertNotNil(try button("key.2 ABC", keyboard), "从抽屉切到九宫格应立刻生效")
+
+        // 打开「定制工具栏」：移除、添加、改序、上限 6、清空到 0、重置默认
+        try tap("drawer.open", keyboard)
+        try tap("drawer.tile.customizeToolbar", keyboard)
+        let customizer = try XCTUnwrap(allViews(keyboard.view).compactMap { $0 as? ToolbarCustomizerPanel }.first)
+
+        // 移除 translate（5 → 4）
+        try tap("customizer.pinned.translate", keyboard)
+        XCTAssertEqual(KeyboardPreferences.load().toolbarEntries.count, 4)
+        XCTAssertFalse(KeyboardPreferences.load().toolbarEntries.contains(.translate))
+
+        // 添加 handwriting 与 fileTransfer（4 → 6 上限），再点 traditional 应被上限拦截
+        try tap("customizer.add.handwriting", keyboard)
+        try tap("customizer.add.fileTransfer", keyboard)
+        XCTAssertEqual(KeyboardPreferences.load().toolbarEntries.count, 6)
+        try tap("customizer.add.traditional", keyboard)
+        XCTAssertEqual(KeyboardPreferences.load().toolbarEntries.count, 6, "顶栏固定数不得超过 6")
+
+        // 拖拽改序：把第 0 个移到第 2 个，顺序实时落盘并同步到 L1
+        let beforeMove = KeyboardPreferences.load().toolbarEntries
+        XCTAssertTrue(customizer.movePinned(from: 0, to: 2))
+        let afterMove = KeyboardPreferences.load().toolbarEntries
+        XCTAssertEqual(afterMove[2], beforeMove[0])
+        XCTAssertEqual(afterMove[0], beforeMove[1])
+
+        // 全部移除到 0 个：dock 隐藏但品牌键常驻，不会锁死用户
+        for item in afterMove {
+            try tap("customizer.pinned." + item.rawValue, keyboard)
+        }
+        XCTAssertEqual(KeyboardPreferences.load().toolbarEntries, [])
+        XCTAssertTrue(dock.isHidden)
+        XCTAssertFalse(brand.isHidden)
+
+        // 重置恢复默认 5 项，点完成关闭面板
+        try tap("customizer.reset", keyboard)
+        XCTAssertEqual(KeyboardPreferences.load().toolbarEntries, ToolbarEntryID.defaultPinned)
+        try tap("customizer.done", keyboard)
+        XCTAssertNil(allViews(keyboard.view).first { $0.accessibilityIdentifier == "toolbar.customizer" })
+    }
+
+    // MARK: - 阶段 2：宿主 App 完整设置页 + 静默双通道配置同步
+
+    func testHostSettingsDualChannelConfigSyncAppGroupAndPasteboard() throws {
+        // 保存并恢复全局通道注入点与主题状态
+        let origGroup = KeyboardConfigSync.sharedDefaultsProvider
+        let origHasPB = KeyboardConfigSync.pasteboardHasConfig
+        let origReadPB = KeyboardConfigSync.pasteboardRead
+        let origWritePB = KeyboardConfigSync.pasteboardWrite
+        let origColorway = LianaPalette.colorway
+        let origEffect = KeyEffectSettings.current
+        let origBilingual = BilingualSettings.isOn
+        let suiteName = "dev.liana.test.sync.\(UUID().uuidString)"
+        let fakeGroup = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer {
+            KeyboardConfigSync.sharedDefaultsProvider = origGroup
+            KeyboardConfigSync.pasteboardHasConfig = origHasPB
+            KeyboardConfigSync.pasteboardRead = origReadPB
+            KeyboardConfigSync.pasteboardWrite = origWritePB
+            fakeGroup.removePersistentDomain(forName: suiteName)
+            UserDefaults.standard.removeObject(forKey: KeyboardConfigSync.lastAppliedKey)
+            LianaPalette.colorway = origColorway
+            KeyEffectSettings.current = origEffect
+            BilingualSettings.isOn = origBilingual
+        }
+
+        // 1) 通道 1（App Group）：宿主发布全量配置快照，键盘静默吸收且自动去重
+        UserDefaults.standard.removeObject(forKey: KeyboardConfigSync.lastAppliedKey)
+        KeyboardConfigSync.sharedDefaultsProvider = { fakeGroup }
+        let keyboard = fixture()
+
+        let snap1 = KeyboardConfigSnapshot(
+            updatedAt: 5000.0,
+            appearance: 2,
+            colorway: LianaColorway.pine.rawValue,
+            keyEffect: KeyEffect.ink.rawValue,
+            keyHeight: 54,
+            nineKeyLayout: "classic",
+            inlineMarkedText: false,
+            symbolRows: ["!@#$%", "^&*()", ".,?"],
+            toolbarEntries: [ToolbarEntryID.voice.rawValue, ToolbarEntryID.clipboard.rawValue],
+            bilingualOn: true
+        )
+        XCTAssertEqual(KeyboardConfigSync.publish(snap1), .appGroup)
+        XCTAssertEqual(keyboard.applySyncedConfigIfAvailable(allowPasteboard: false), .appGroup)
+        XCTAssertEqual(LianaPalette.colorway, .pine)
+        XCTAssertEqual(KeyEffectSettings.current, .ink)
+        XCTAssertEqual(KeyboardPreferences.load().keyHeight, 54)
+        XCTAssertEqual(KeyboardPreferences.load().nineKeyLayout, .classic)
+        XCTAssertFalse(KeyboardPreferences.load().inlineMarkedText)
+        XCTAssertEqual(KeyboardPreferences.load().toolbarEntries, [.voice, .clipboard])
+        XCTAssertTrue(BilingualSettings.isOn)
+        XCTAssertEqual(keyboard.overrideUserInterfaceStyle, .dark)
+        // 去重：同一时间戳不重复应用
+        XCTAssertNil(keyboard.applySyncedConfigIfAvailable(allowPasteboard: false))
+
+        // 2) 通道 2（个人重签无 App Group → 专属 UTI 剪贴板降级）：局部配色同步不覆盖其他手感项
+        var fakePB: Data?
+        KeyboardConfigSync.sharedDefaultsProvider = { nil }
+        KeyboardConfigSync.pasteboardHasConfig = { fakePB != nil }
+        KeyboardConfigSync.pasteboardRead = { fakePB }
+        KeyboardConfigSync.pasteboardWrite = { fakePB = $0 }
+
+        let partial = KeyboardConfigSnapshot(updatedAt: 5010.0, colorway: LianaColorway.celadon.rawValue)
+        XCTAssertEqual(KeyboardConfigSync.publish(partial), .pasteboard)
+        // 无完全访问时不触碰剪贴板
+        XCTAssertNil(keyboard.applySyncedConfigIfAvailable(allowPasteboard: false))
+        // 有完全访问时静默吸收局部配色，且保留之前同步过来的 keyHeight=54
+        XCTAssertEqual(keyboard.applySyncedConfigIfAvailable(allowPasteboard: true), .pasteboard)
+        XCTAssertEqual(LianaPalette.colorway, .celadon)
+        XCTAssertEqual(KeyboardPreferences.load().keyHeight, 54, "局部快照不得覆盖未包含的手感项")
+
+        // 3) 宿主完整设置页正常加载并渲染核心控件
+        let hostSettings = KeyboardSettingsViewController()
+        hostSettings.loadViewIfNeeded()
+        hostSettings.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        hostSettings.view.layoutIfNeeded()
+        let ids = Set(allViews(hostSettings.view).compactMap(\.accessibilityIdentifier))
+        XCTAssertTrue(ids.isSuperset(of: [
+            "host.settings.appearance",
+            "host.settings.colorways",
+            "host.settings.keyHeight",
+            "host.settings.markedText",
+            "host.settings.saveSymbols",
+            "host.settings.saveCloud",
+        ]))
     }
 
 }

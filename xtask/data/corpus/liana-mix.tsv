@@ -1,4 +1,4 @@
-# 混输语料（M2）：中文拼音 15 + 日文罗马字 15 + 英文 15 + 混排 5
+# 混输语料（M2）：中文拼音 15 + 日文罗马字 15 + 英文 15 + 混排 5 + 词内拉丁 10
 # pinyin-check: off
 # 格式：lang <TAB> 输入（空格分段；中文段是连续拼音，不按词切）<TAB> 期望
 zh	nihaoma	你好吗
@@ -51,3 +51,13 @@ mix	wozai toukyou	我在東京
 mix	nihonno gakkou	日本の学校
 mix	woxue nihongo	我学日本語
 mix	konnichiwa sekai	こんにちは世界
+mix	wojiadewifimimashi	我家的Wi-Fi密码是
+mix	yongappdaka	用App打卡
+mix	woyaoyigeppt	我要一个PPT
+mix	zhegebugzenmexiu	这个bug怎么修
+mix	womailegeiphone	我买了个iPhone
+mix	kanbzhan	看B 站
+mix	wodepdfwenjian	我的PDF文件
+mix	yongpythonxiedaima	用Python写代码
+mix	wodemacbookmeidianle	我的MacBook没电了
+mix	dakaigithubkanyixia	打开GitHub看一下

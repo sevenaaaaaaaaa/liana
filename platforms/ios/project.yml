@@ -78,6 +78,8 @@ targets:
       path: Watch/Info.plist
       properties:
         CFBundleDisplayName: 松萝
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
         WKRunsIndependentlyOfCompanionApp: false
     settings:
@@ -133,13 +135,11 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
-          # 麦克风键要能把人送回宿主 App 录音：openURL 需要完全访问。
-          # iOS 不允许键盘扩展自己录音，所以「说一句」只能在宿主里做。
-          RequestsOpenAccess: true
           NSExtensionAttributes:
             IsASCIICapable: true
             PrefersRightToLeft: false
             PrimaryLanguage: zh-Hans
+            # 麦克风键要能把人送回宿主 App 录音：openURL 需要完全访问。
             RequestsOpenAccess: true
     settings:
       base:
@@ -173,13 +173,18 @@ targets:
           fi
         basedOnDependencyAnalysis: false
     sources:
-      - Keyboard
+      - path: Keyboard
+        excludes: [Info.plist]
       - Shared
       - path: Tests/KeyboardBehaviorTests.swift
       - path: Tests/VocabularyDiagnosticsTests.swift
       - path: Tests/RankingBehaviorTests.swift
       - path: Host/LianaGuideViewController.swift
+      - path: Host/MobileToolsHomeViewController.swift
       - path: Host/MobileToolsViewController.swift
+      - path: Host/KeyboardSettingsViewController.swift
+      - path: Host/ColorwayGalleryViewController.swift
+      - path: Host/PasswordVaultViewController.swift
       - path: Host/VoiceMeterView.swift
       - path: Host/LocalVoiceSession.swift
       - path: Host/VoiceLanguage.swift

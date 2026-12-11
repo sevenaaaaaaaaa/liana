@@ -19,6 +19,12 @@ final class BluetoothTextBridge: NSObject, CBCentralManagerDelegate, CBPeriphera
     private var decoder = BLETextDecoder()
     private let defaults = UserDefaults.standard
 
+    deinit {
+        deadline?.cancel()
+        central?.stopScan()
+        if let selected { central?.cancelPeripheralConnection(selected) }
+    }
+
     func setFormat(_ format: BLETextDecoder.Format) { decoder = BLETextDecoder(format: format) }
 
     private func publish(_ message: String) { status = message; onChange?() }
@@ -84,7 +90,7 @@ final class BluetoothTextBridge: NSObject, CBCentralManagerDelegate, CBPeriphera
     func connect(_ peripheral: CBPeripheral) {
         guard central?.state == .poweredOn else { return }
         guard selected !== peripheral else { return }
-        deadline?.cancel(); central?.stopScan(); scanning = false
+        deadline?.cancel(); central?.stopScan(); scanning = false; discovering = 0
         if let selected { central?.cancelPeripheralConnection(selected) }
         selected = peripheral; peripheral.delegate = self
         characteristics = []; subscribed = nil; decoder.reset()
@@ -96,7 +102,7 @@ final class BluetoothTextBridge: NSObject, CBCentralManagerDelegate, CBPeriphera
     func stop() {
         pendingAction = nil
         deadline?.cancel(); deadline = nil
-        central?.stopScan(); scanning = false
+        central?.stopScan(); scanning = false; discovering = 0
         let previous = selected
         selected = nil; subscribed = nil; characteristics = []; decoder.reset()
         if let previous { central?.cancelPeripheralConnection(previous) }
@@ -148,6 +154,7 @@ final class BluetoothTextBridge: NSObject, CBCentralManagerDelegate, CBPeriphera
         if error == nil {
             characteristics += (service.characteristics ?? []).filter { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
         }
+        guard discovering > 0 else { return }
         discovering -= 1
         guard discovering == 0 else { return }
         deadline?.cancel()

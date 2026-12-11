@@ -24,9 +24,18 @@ enum KeyEffect: String, CaseIterable, Codable {
 /// 特效偏好存本进程 UserDefaults（键盘与宿主各一份，键盘里调的才生效）。
 enum KeyEffectSettings {
     static let defaultsKey = "liana.keyeffect"
+    private static var cached: KeyEffect?
     static var current: KeyEffect {
-        get { KeyEffect(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .ripple }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey) }
+        get {
+            if let cached { return cached }
+            let value = KeyEffect(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .ripple
+            cached = value
+            return value
+        }
+        set {
+            cached = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
     }
 }
 
@@ -51,14 +60,16 @@ enum KeyEffectPlayer {
     // MARK: - 形变类
 
     private static func jelly(_ button: UIView) {
-        let original = button.transform
-        UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
-            button.transform = original.scaledBy(x: 0.93, y: 0.93)
-        } completion: { _ in
-            UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.42, initialSpringVelocity: 0.9, options: [.allowUserInteraction]) {
-                button.transform = original.scaledBy(x: 1.02, y: 1.02)
-            } completion: { _ in
-                UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction]) { button.transform = original }
+        // 始终相对 .identity 缩放，避免连按时捕获中间态 0.93x 导致按键永久越缩越小。
+        UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+            button.transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
+        } completion: { finished in
+            guard finished else { return }
+            UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.42, initialSpringVelocity: 0.9, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                button.transform = CGAffineTransform(scaleX: 1.02, y: 1.02)
+            } completion: { finished in
+                guard finished else { return }
+                UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { button.transform = .identity }
             }
         }
     }
@@ -120,6 +131,7 @@ enum KeyEffectPlayer {
         let center = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
         for (index, color) in colors.enumerated() {
             let dab = UIView(frame: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
+            dab.isUserInteractionEnabled = false
             dab.backgroundColor = color.withAlphaComponent(0.85)
             dab.layer.cornerRadius = 4
             button.addSubview(dab)

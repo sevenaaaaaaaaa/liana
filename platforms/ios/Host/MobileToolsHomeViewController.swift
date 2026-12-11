@@ -20,6 +20,13 @@ final class MobileToolsHomeViewController: UIViewController {
         stack.addArrangedSubview(LianaUI.label("你要做什么？", size:24, weight:.semibold))
         stack.addArrangedSubview(LianaUI.label("常用的放前面，偶尔才用的收在各自页面里。", size:13, muted:true))
 
+        stack.addArrangedSubview(LianaActionRow(
+            title:"键盘外观、手感与高级设置",
+            subtitle:"配色、动效、滑块、符号表与云端翻译，改完自动同步到键盘",
+            icon:"slider.horizontal.3",
+            id:"tools.keyboardSettings"
+        ) { [weak self] in self?.presentSheet(KeyboardSettingsViewController()) })
+
         for section in [MobileToolsViewController.Section.voice, .dictionary, .media, .sync] {
             rows.addArrangedSubview(entry(section))
         }

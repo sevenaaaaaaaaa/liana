@@ -129,6 +129,8 @@ final class BluetoothDevicePanel: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit { bridge.stop() }
+
     func stop() { bridge.stop(); clearPreview() }
 
     private func configure(_ button: UIButton, title: String, id: String, action: @escaping () -> Void) {

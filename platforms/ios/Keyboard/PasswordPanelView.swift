@@ -15,6 +15,7 @@ final class PasswordPanelView: UIView {
     private let lockButton = LianaPressButton(frame: .zero)
     private var results: [VaultEntry] = []
     private var query = ""
+    private var expiryTimer: Timer?
 
     init() {
         super.init(frame: .zero)
@@ -25,10 +26,12 @@ final class PasswordPanelView: UIView {
             UIView(),
         ])
         head.alignment = .center
+        head.translatesAutoresizingMaskIntoConstraints = false
         let done = toolbarButton("xmark", label: "返回键盘", id: "vault.done")
         done.widthAnchor.constraint(equalToConstant: 44).isActive = true
         done.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
         head.addArrangedSubview(done)
+        addSubview(head)
 
         searchField.placeholder = "搜索域名 / 标题 / 用户名"
         searchField.font = LianaPalette.font(14)
@@ -51,12 +54,12 @@ final class PasswordPanelView: UIView {
             switch VaultGrantBox.readGrant() {
             case .success(let grant):
                 guard !grant.entries.isEmpty else {
-                    statusLabel.text = "剪贴板里没有密码授权：先在松萝 App 解锁密码库并点「把密码授权给键盘」。"
+                    self.statusLabel.text = "剪贴板里没有密码授权：先在松萝 App 解锁密码库并点「把密码授权给键盘」。"
                     return
                 }
                 self.setGrant(grant)
             case .failure(let error):
-                statusLabel.text = error.localizedDescription
+                self.statusLabel.text = error.localizedDescription
             }
         }, for: .touchUpInside)
 
@@ -64,22 +67,42 @@ final class PasswordPanelView: UIView {
         statusLabel.textColor = LianaPalette.muted
         statusLabel.numberOfLines = 2
 
+        let scroll = UIScrollView()
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.showsVerticalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+
         let content = UIStackView(arrangedSubviews: [searchField, statusLabel, lockButton])
         content.axis = .vertical
         content.spacing = 10
         content.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(content)
+        scroll.addSubview(content)
         self.contentStack = content
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            content.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+            head.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            head.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            head.topAnchor.constraint(equalTo: topAnchor),
+            head.heightAnchor.constraint(equalToConstant: 44),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: head.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),
+            content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),
+            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -12),
+            content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -24),
         ])
         renderLocked()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        expiryTimer?.invalidate()
+        grant = nil
+    }
 
     private var contentStack: UIStackView?
 
@@ -87,14 +110,23 @@ final class PasswordPanelView: UIView {
     func setGrant(_ newGrant: VaultGrant) {
         grant = newGrant
         query = searchField.text ?? ""
+        expiryTimer?.invalidate()
+        let remaining = max(1, newGrant.remainingSeconds())
+        expiryTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(remaining + 1), repeats: false) { [weak self] _ in
+            self?.renderLocked()
+        }
         render()
     }
 
     @objc private func searchChanged() {
+        query = searchField.text ?? ""
         render()
     }
 
     private func renderLocked() {
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        grant = nil
         results = []
         contentStack?.arrangedSubviews.dropFirst(3).forEach { $0.removeFromSuperview() }
         statusLabel.text = "锁定中：先在松萝 App 用 Face ID / 主密码解锁密码库，再点上方按钮拉取授权（120 秒内有效）。"
@@ -149,7 +181,6 @@ final class PasswordPanelView: UIView {
             wrap.axis = .vertical
             wrap.spacing = 2
             wrap.translatesAutoresizingMaskIntoConstraints = false
-            wrap.widthAnchor.constraint(equalToConstant: 0).isActive = true
             let cell = UIView()
             cell.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(wrap)

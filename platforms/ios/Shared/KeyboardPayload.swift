@@ -57,7 +57,7 @@ enum MobileDictionaryImport {
             guard body, !line.isEmpty, !line.hasPrefix("#") else { continue }
             let columns = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             let word = columns[0].trimmingCharacters(in: .whitespaces)
-            guard word.count <= 64 else { continue }
+            guard !word.isEmpty, word.count <= 64 else { continue }
             let code = columns.count > 1 && !columns[1].isEmpty ? columns[1].lowercased() : (wubi ? "" : reading(word))
             guard !code.isEmpty, code.count <= 128, code.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " " || $0 == "'") }) else { continue }
             if wubi && (code.count > 4 || code.contains(" ")) { continue }
@@ -69,13 +69,13 @@ enum MobileDictionaryImport {
         return result
     }
     static func githubURL(_ input: String) throws -> URL {
-        guard var parts = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme == "https", parts.user == nil, parts.password == nil, parts.port == nil else { throw MobileImportError.message("请输入 GitHub 文件的 HTTPS 地址。") }
-        if parts.host == "github.com" {
+        guard var parts = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil, parts.port == nil else { throw MobileImportError.message("请输入 GitHub 文件的 HTTPS 地址。") }
+        if parts.host?.lowercased() == "github.com" {
             let fields = parts.path.split(separator: "/").map(String.init)
             guard fields.count >= 5, fields[2] == "blob" else { throw MobileImportError.message("请打开具体词库文件，复制其链接。") }
             parts.host = "raw.githubusercontent.com"; parts.path = "/" + ([fields[0], fields[1]] + fields.dropFirst(3)).joined(separator: "/")
         }
-        guard parts.host == "raw.githubusercontent.com", let url = parts.url else { throw MobileImportError.message("仅支持 github.com 文件链接或 raw.githubusercontent.com 原始文件链接。") }
+        guard parts.host?.lowercased() == "raw.githubusercontent.com", let url = parts.url else { throw MobileImportError.message("仅支持 github.com 文件链接或 raw.githubusercontent.com 原始文件链接。") }
         parts.query = nil; parts.fragment = nil
         return parts.url ?? url
     }

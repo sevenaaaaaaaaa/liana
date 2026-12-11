@@ -38,7 +38,9 @@ class KeyboardViewController: UIInputViewController {
     private var visibleForInput = true
     private var candidateButtons: [UIButton] = []
     private var renderedCandidates: [String] = []
+    private var renderedLearned: Set<String> = []
     private var renderedCandidateFont: Double = 0
+    private var learnedCandidates: Set<String> = []
     private var handwritingPanel: HandwritingPanel?
     private var featurePanel: KeyboardToolsPanel?
     /// 跨设备同步（词库增量 + 配置快照）的发送通道；与剪贴板通道分开，互不抢占。
@@ -51,10 +53,22 @@ class KeyboardViewController: UIInputViewController {
     private var clipboardSender: PetLinkSender?
     private var glidePoints: [CGPoint] = []
     private var candidates: [String] = []
+    private var t9Syllables: [String] = []
+    private var selectedT9Syllable: String? = nil
+    private var renderedT9Syllables: [String] = []
+    private var renderedSelectedT9Syllable: String? = nil
     private var rawInput = ""
     private var composingText = ""
+    private var hasMarkedText = false
+    private var lastMarkedText = ""
     private enum Page { case letters, numbers, symbols }
+    private enum FieldInputMode: String, Equatable {
+        case standard, numberPad, decimalPad, phonePad, url, email, secure
+    }
     private var page: Page = .letters
+    private var activeFieldMode: FieldInputMode = .standard
+    private var fieldOverrideStandard = false
+    private var phonePadSymbols = false
     private var shifted = false
     private var capsLocked = false
     private var lastShiftTap: TimeInterval = 0
@@ -66,15 +80,27 @@ class KeyboardViewController: UIInputViewController {
     private var returnButtons: [UIButton] = []
     private var preferences = KeyboardPreferences.load()
     private var entryDock: UIStackView!
+    private var brandDrawerButton: LianaPressButton!
+    private var brandLeadingConstraint: NSLayoutConstraint!
+    private var brandHeightConstraint: NSLayoutConstraint!
+    private var dockWidthConstraint: NSLayoutConstraint!
+    private var toolbarButtonsByEntry: [ToolbarEntryID: ToolbarEntryButton] = [:]
     private var toolEntry: UIButton?
     private var layoutEntry: UIButton?
     private var deviceEntry: UIButton?
     private var entryLeading: NSLayoutConstraint!
+    private var headerHeightConstraint: NSLayoutConstraint!
+    private var dockHeightConstraint: NSLayoutConstraint!
+    private var clearHeightConstraint: NSLayoutConstraint!
     private var compositionLeading: NSLayoutConstraint!
     private var compositionWidth: NSLayoutConstraint!
     private var areaHeight: NSLayoutConstraint!
     private var rootBottom: NSLayoutConstraint!
     private var adjustmentPanel: UIView?
+    /// L2 键盘功能抽屉（4×2 分页瓷砖）。
+    private var drawerPanel: KeyboardDrawerPanel?
+    /// 前端「定制工具栏」面板（增删与拖拽改序）。
+    private var customizerPanel: ToolbarCustomizerPanel?
     /// 输入教练面板（周报 + 学习词）。单独存一份，避免和工具面板/手感面板抢同一块。
     private var coachPanel: UIView?
     /// 「剪贴」入口自己的落地面板：剪贴板内容 + 跨设备收发动作。
@@ -107,10 +133,15 @@ class KeyboardViewController: UIInputViewController {
     private var candidateStrip: UIStackView!
     private var chromeRoot: UIStackView!
     private var chromeHeader: UIView!
+    private var candidateRow: UIView!
     private var stripHeight: NSLayoutConstraint!
     private var candidateScroll: UIScrollView!
     private var translationChip: LianaPressButton!
     private var translationChipWidth: NSLayoutConstraint!
+    private var t9PunctuationRail: UIView?
+    private var t9SyllableScroll: UIScrollView?
+    private var t9SyllableStack: UIStackView?
+    private var t9ResetButton: UIButton?
     private var translationText = ""
     private var translationWork: DispatchWorkItem?
     private var translator: MixedLanguageLine?
@@ -121,7 +152,7 @@ class KeyboardViewController: UIInputViewController {
     private var modeButton: UIButton!
     private var tradButton: UIButton!
     private var backspaceButtons: [UIButton] = []
-    private var keyboardArea: UIView!
+    private var keyboardArea: KeyboardSurfaceView!
 
     /// 中缝工作台（仅分体形态存在）
     private var wbComposing: UILabel?
@@ -138,19 +169,71 @@ class KeyboardViewController: UIInputViewController {
     private var cachedMenuOrder: [String]?
     private var cachedMenuLabels: [String: String]?
 
-    private static let rowSpacing: CGFloat = 7
-    /// 顶栏快捷入口：6 个同尺寸图标，与语音设备入口同一排。
+    private static let rowSpacing: CGFloat = 5.5
+    private static let t9ColGap: CGFloat = 5
+    /// 顶栏快捷入口：6 个圆形图标，空闲态展示，输入态自动切换为候选栏。
     private static let dockEntryWidth: CGFloat = 44
     private static let dockCount: CGFloat = 6
     private static var dockWidth: CGFloat { dockCount * dockEntryWidth }
-    /// 候选栏 50pt：字号 18 + 上下 6pt 内边距后仍留出呼吸空间，
-    /// 触控热区也比 46pt 时多出一线（候选是键盘上点得最多的目标）。
-    private static let stripHeight: CGFloat = 50
-    private static let headerHeight: CGFloat = 52
-    private static let dockHeight: CGFloat = 48
+    /// 单层智能顶栏（44pt）：空闲态显示快捷图标，输入态原地切为候选词条，
+    /// 彻底取消 52+50 双栏反压，让按键保持完整 46pt 饱满高度。
+    private static let barHeight: CGFloat = 44
+    private static let compactBarHeight: CGFloat = 34
+    private static let barSpacing: CGFloat = 4
+    private static let bottomInset: CGFloat = 8
+    private static let dockHeight: CGFloat = 44
     private static let cursorRowHeight: CGFloat = 44
     private static let wbCandidateRowHeight: CGFloat = 44
-    private var keyboardAreaHeight: CGFloat { 4 * CGFloat(preferences.keyHeight) + 3 * Self.rowSpacing }
+    /// 横屏游戏/窄纵高模式最大内容宽封顶，防止按键被拉伸成超宽扁条。
+    private static let landscapeT9MaxWidth: CGFloat = 460
+    private static let landscapeQwertyMaxWidth: CGFloat = 560
+    private static let numPadMaxWidth: CGFloat = 420
+
+    private var isPureNumericPad: Bool {
+        switch activeFieldMode {
+        case .numberPad, .decimalPad, .phonePad: return true
+        default: return false
+        }
+    }
+
+    private var effectiveEnglish: Bool {
+        english || activeFieldMode == .url || activeFieldMode == .email || activeFieldMode == .secure
+    }
+
+    private var isLandscapeCompact: Bool {
+        if traitCollection.verticalSizeClass == .compact { return true }
+        let b = view.bounds
+        return b.width >= 568 && b.width > b.height && traitCollection.userInterfaceIdiom == .phone
+    }
+
+    private var effectiveRowSpacing: CGFloat {
+        if isLandscapeCompact { return 4 }
+        return isPureNumericPad ? 6 : Self.rowSpacing
+    }
+
+    private var effectiveKeyHeight: CGFloat {
+        if isLandscapeCompact { return isPureNumericPad ? 36 : 33 }
+        if isPureNumericPad { return 50 }
+        return CGFloat(preferences.keyHeight)
+    }
+
+    private var effectiveBarHeight: CGFloat {
+        if isPureNumericPad { return 0 }
+        return isLandscapeCompact ? Self.compactBarHeight : Self.barHeight
+    }
+
+    private var effectiveBarSpacing: CGFloat {
+        if isPureNumericPad { return 0 }
+        return isLandscapeCompact ? 2 : Self.barSpacing
+    }
+
+    private var effectiveBottomInset: CGFloat {
+        isLandscapeCompact ? 2 : Self.bottomInset
+    }
+
+    private var keyboardAreaHeight: CGFloat {
+        4 * effectiveKeyHeight + 3 * effectiveRowSpacing
+    }
 
     /// 当前几何签名；空串表示尚未构建。
     private var layoutSignature = ""
@@ -167,9 +250,10 @@ class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        activeFieldMode = resolveFieldMode()
         applyAppearance()
         engine.onUpdate = { [weak self] in self?.receive($0) }
-        primaryLanguage = "zh-Hans"
+        primaryLanguage = effectiveEnglish ? "en-US" : method.textLanguage
         buildUI()
         latestRequest = engine.start(bundle: Bundle(for: KeyboardViewController.self), mode: method.rawValue)
         hapticLight.prepare()
@@ -179,27 +263,147 @@ class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visibleForInput = true
+        applySyncedConfigIfAvailable()
+        syncFieldTraits()
+        applyAppearance()
         syncToolbarState()
+        updateReturnKeyAppearance()
         checkPendingOTP()
+    }
+
+    /// 静默吸收来自宿主 App 的双通道配置快照（App Group 优先，个人重签自动走专属 UTI 剪贴板通道）。
+    @discardableResult
+    func applySyncedConfigIfAvailable(allowPasteboard: Bool? = nil) -> KeyboardConfigSync.Channel? {
+        guard let result = KeyboardConfigSync.consumePending(allowPasteboard: allowPasteboard ?? hasFullAccess) else {
+            return nil
+        }
+        let s = result.snapshot
+        var layoutDirty = false
+        var dockDirty = false
+        var appearanceDirty = false
+        var translationDirty = false
+
+        if let appearance = s.appearance {
+            UserDefaults.standard.set(min(2, max(0, appearance)), forKey: "keyboard.appearance")
+            appearanceDirty = true
+        }
+        if let rawColorway = s.colorway, let colorway = LianaColorway(rawValue: rawColorway) {
+            LianaPalette.colorway = colorway
+            appearanceDirty = true
+            layoutDirty = true
+        }
+        if let rawEffect = s.keyEffect, let effect = KeyEffect(rawValue: rawEffect) {
+            KeyEffectSettings.current = effect
+        }
+        if let h = s.keyHeight { preferences.keyHeight = h; layoutDirty = true }
+        if let w = s.width { preferences.width = w; layoutDirty = true }
+        if let a = s.alignment { preferences.alignment = a; layoutDirty = true }
+        if let f = s.candidateFont { preferences.candidateFont = f; layoutDirty = true }
+        if let b = s.bottomPadding { preferences.bottomPadding = b; layoutDirty = true }
+        if let e = s.entryPosition { preferences.entryPosition = e; layoutDirty = true }
+        if let rawNine = s.nineKeyLayout, let nine = NineKeyLayout(rawValue: rawNine) {
+            preferences.nineKeyLayout = nine
+            layoutDirty = true
+        }
+        if let hold = s.gestureHold { preferences.gestureHold = hold; layoutDirty = true }
+        if let inline = s.inlineMarkedText {
+            preferences.inlineMarkedText = inline
+            if !inline { clearMarkedTextIfNeeded() }
+            layoutDirty = true
+        }
+        if let haptics = s.haptics {
+            hapticsEnabled = haptics
+            UserDefaults.standard.set(haptics, forKey: "keyboard.haptics")
+        }
+        if let rows = s.symbolRows {
+            preferences.symbolRows = KeyboardSymbols.sanitize(rows)
+            layoutDirty = true
+        }
+        if let rawEntries = s.toolbarEntries {
+            preferences.toolbarEntries = ToolbarEntryID.sanitize(rawEntries.compactMap(ToolbarEntryID.init(rawValue:)))
+            dockDirty = true
+        }
+        if let bilingual = s.bilingualOn {
+            BilingualSettings.isOn = bilingual
+            translationDirty = true
+        }
+        if let target = s.translationTarget, !target.isEmpty {
+            translationConfig.target = target
+            TranslationConfigStore.save(translationConfig)
+            translationDirty = true
+        }
+        if let enabled = s.cloudEnabled {
+            translationConfig.enabled = enabled
+            TranslationConfigStore.save(translationConfig)
+            translationDirty = true
+        }
+        if let baseURL = s.cloudBaseURL, !baseURL.isEmpty {
+            translationConfig.baseURL = baseURL
+            TranslationConfigStore.save(translationConfig)
+            translationDirty = true
+        }
+        if let model = s.cloudModel, !model.isEmpty {
+            translationConfig.model = model
+            TranslationConfigStore.save(translationConfig)
+            translationDirty = true
+        }
+        if let key = s.cloudAPIKey, !key.isEmpty {
+            translationKey = key
+            TranslationConfigStore.saveAPIKey(key)
+            translationDirty = true
+        }
+
+        preferences.normalize()
+        preferences.save()
+        if appearanceDirty { applyAppearance(animated: false) }
+        if dockDirty { rebuildEntryDock() }
+        if layoutDirty {
+            layoutSignature = ""
+            applyPreferences(persist: false)
+        }
+        if translationDirty { refreshTranslation() }
+        return result.channel
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        engine.trimMemory()
+        translator = nil
+        cloud.cancel()
+        translationWork?.cancel()
+    }
+
+    private func dismissOverlayPanels() {
+        drawerPanel?.removeFromSuperview(); drawerPanel = nil
+        customizerPanel?.removeFromSuperview(); customizerPanel = nil
+        featurePanel?.removeFromSuperview(); featurePanel = nil
+        clipboardPanel?.removeFromSuperview(); clipboardPanel = nil
+        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
+        coachPanel?.removeFromSuperview(); coachPanel = nil
+        commandSheet?.removeFromSuperview(); commandSheet = nil
+        devicePanel?.stop(); devicePanel?.removeFromSuperview(); devicePanel = nil
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         saveWork?.cancel()
+        geometrySave?.cancel()
+        translationWork?.cancel()
+        gestureHintWork?.cancel()
+        cloud.cancel()
         InputCoach.shared.flush()
         visibleForInput = false
-        featurePanel?.removeFromSuperview(); featurePanel = nil
-        clipboardPanel?.removeFromSuperview(); clipboardPanel = nil
-        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
+        dismissOTPChip()
+        dismissOverlayPanels()
         closeGesturePanel(); hideGestureHint()
-        rawInput = ""; candidateRaw = ""; candidates = []; composingText = ""
+        keyboardArea?.resetTouchTracking()
+        clearMarkedTextIfNeeded()
+        rawInput = ""; candidateRaw = ""; candidates = []; learnedCandidates = []; composingText = ""
+        t9Syllables = []; selectedT9Syllable = nil
         handwritingPanel?.clear(); renderCandidates()
         clipboardSender?.disconnect(); clipboardSender = nil
         syncSender?.disconnect(); syncSender = nil
         _ = engine.submit(.save, document: nil)
         preferences.save()
-        devicePanel?.stop()
-        devicePanel?.removeFromSuperview()
-        devicePanel = nil
         stopRepeat()
         _ = engine.submit(.clear, document: nil)
         super.viewWillDisappear(animated)
@@ -207,23 +411,76 @@ class KeyboardViewController: UIInputViewController {
 
     deinit {
         repeatTimer?.invalidate()
+        otpChipTimer?.invalidate()
         saveWork?.cancel()
         geometrySave?.cancel()
+        translationWork?.cancel()
+        gestureHintWork?.cancel()
+        cloud.cancel()
+        clipboardSender?.disconnect()
+        syncSender?.disconnect()
+        devicePanel?.stop()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         let id = textDocumentProxy.documentIdentifier
         if let previous = documentID, previous != id {
+            hasMarkedText = false
+            lastMarkedText = ""
+            fieldOverrideStandard = false
+            phonePadSymbols = false
             devicePanel?.stop()
             send(.clear)
         }
         documentID = id
+        syncFieldTraits()
+        applyAppearance()
+        updateReturnKeyAppearance()
+    }
+
+    private func resolveFieldMode() -> FieldInputMode {
+        if fieldOverrideStandard { return .standard }
+        let proxy = textDocumentProxy
+        if proxy.isSecureTextEntry == true { return .secure }
+        switch proxy.keyboardType {
+        case .numberPad, .asciiCapableNumberPad: return .numberPad
+        case .decimalPad: return .decimalPad
+        case .phonePad, .namePhonePad: return .phonePad
+        case .URL, .webSearch: return .url
+        case .emailAddress: return .email
+        default: return .standard
+        }
+    }
+
+    private func syncFieldTraits() {
+        let next = resolveFieldMode()
+        if next != activeFieldMode {
+            activeFieldMode = next
+            phonePadSymbols = false
+            if isPureNumericPad || activeFieldMode == .secure {
+                clearMarkedTextIfNeeded()
+                if !rawInput.isEmpty { send(.clear) }
+                setTranslation("")
+            }
+            clipboardEntry?.isEnabled = activeFieldMode != .secure
+            primaryLanguage = effectiveEnglish ? "en-US" : method.textLanguage
+            if isViewLoaded {
+                updateGeometry()
+                rebuildKeyboardIfNeeded(animated: false)
+            }
+        } else {
+            clipboardEntry?.isEnabled = activeFieldMode != .secure
+        }
     }
 
     private func send(_ action: MobileEngine.Action) {
         let id = textDocumentProxy.documentIdentifier
-        if let documentID, documentID != id { _ = engine.submit(.clear, document: id) }
+        if let documentID, documentID != id {
+            hasMarkedText = false
+            lastMarkedText = ""
+            _ = engine.submit(.clear, document: id)
+        }
         documentID = id
         latestRequest = engine.submit(action, document: id)
         // 输入教练账本：只数按键，上屏与删除在 receive 里按引擎回报记
@@ -234,19 +491,63 @@ class KeyboardViewController: UIInputViewController {
         guard visibleForInput, update.document == nil || update.document == textDocumentProxy.documentIdentifier else { return }
         if !update.committed.isEmpty {
             textDocumentProxy.insertText(update.committed)
+            // insertText 在 iOS 上会自动替换并清除当前 markedText
+            hasMarkedText = false
+            lastMarkedText = ""
             InputCoach.shared.noteChars(update.committed.count)
             if update.sequence >= latestRequest { handwritingPanel?.clear() }
             scheduleSave()
         }
-        if update.deletes > 0 { InputCoach.shared.noteDelete() }
+        if update.deletes > 0 {
+            clearMarkedTextIfNeeded()
+            InputCoach.shared.noteDelete()
+        }
         for _ in 0..<update.deletes { textDocumentProxy.deleteBackward() }
+        if let undone = update.undoneCommit {
+            showGestureHint("已撤回「\(undone)」")
+        }
         guard update.sequence >= latestRequest else { return }
         candidates = update.snapshot.candidates
+        learnedCandidates = update.snapshot.learnedWords
+        t9Syllables = update.snapshot.t9Syllables
+        selectedT9Syllable = update.snapshot.selectedT9Syllable
         rawInput = update.snapshot.raw
         candidateRaw = rawInput
         if let message = update.snapshot.message { announce(message) }
         composingText = update.snapshot.message ?? update.snapshot.preedit
+        let markedPreview: String
+        if rawInput.isEmpty || method == .handwriting {
+            markedPreview = ""
+        } else if method == .t9 {
+            markedPreview = composingText.components(separatedBy: " · ").first ?? composingText
+        } else {
+            markedPreview = composingText
+        }
+        syncMarkedText(markedPreview)
         renderCandidates()
+    }
+
+    private func syncMarkedText(_ text: String) {
+        guard preferences.inlineMarkedText, activeFieldMode != .secure, !isPureNumericPad else {
+            clearMarkedTextIfNeeded()
+            return
+        }
+        if text.isEmpty {
+            clearMarkedTextIfNeeded()
+            return
+        }
+        guard text != lastMarkedText || !hasMarkedText else { return }
+        textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+        hasMarkedText = true
+        lastMarkedText = text
+    }
+
+    private func clearMarkedTextIfNeeded() {
+        guard hasMarkedText else { return }
+        textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+        textDocumentProxy.unmarkText()
+        hasMarkedText = false
+        lastMarkedText = ""
     }
 
     private func scheduleSave() {
@@ -256,17 +557,19 @@ class KeyboardViewController: UIInputViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
     }
 
-    // MARK: - UI 骨架（只建一次：候选栏 + 可重建的键盘区）
+    // MARK: - UI 骨架（单层 44pt 智能顶栏 + 可重建的键盘区）
 
     private func buildUI() {
-        view.backgroundColor = LianaTheme.bg
-        // 单指输入：避免双指/掌压同时命中两个键各上一次屏
-        view.isMultipleTouchEnabled = false
+        // 透明底色：直接承接 iOS 原生圆角键盘容器材质，消除顶部黑色圆角帽割裂感。
+        view.backgroundColor = .clear
+        // 开启多点触控：由 KeyboardSurfaceView 统一管理双指 Rollover 滚键，消除双手交替打字吞键。
+        view.isMultipleTouchEnabled = true
         view.tintColor = LianaPalette.ink
 
         let root = UIStackView()
         chromeRoot = root
         root.axis = .vertical
+        root.backgroundColor = .clear
         root.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(root)
         NSLayoutConstraint.activate([
@@ -274,105 +577,124 @@ class KeyboardViewController: UIInputViewController {
             root.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             root.topAnchor.constraint(equalTo: view.topAnchor),
         ])
-        rootBottom = root.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8 - CGFloat(preferences.bottomPadding))
+        rootBottom = root.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Self.bottomInset - CGFloat(preferences.bottomPadding))
         rootBottom.isActive = true
 
+        // 单层智能顶栏（竖屏 44pt / 横屏游戏紧凑 34pt / 纯数字盘 0pt）：
+        // 空闲态展示快捷图标组（entryDock），输入态原地切换为候选栏（candidateRow）。
         let header = UIView()
         chromeHeader = header
-        header.heightAnchor.constraint(equalToConstant: Self.headerHeight).isActive = true
-        composingLabel = UILabel()
-        composingLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        composingLabel.textColor = LianaTheme.secondary
-        composingLabel.lineBreakMode = .byTruncatingMiddle
-        composingLabel.accessibilityIdentifier = "composition"
-        composingLabel.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(composingLabel)
-        compositionLeading = composingLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8)
-        compositionWidth = composingLabel.widthAnchor.constraint(equalToConstant: 120)
-        NSLayoutConstraint.activate([compositionLeading, compositionWidth, composingLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor)])
+        header.backgroundColor = .clear
+        headerHeightConstraint = header.heightAnchor.constraint(equalToConstant: effectiveBarHeight)
+        headerHeightConstraint.isActive = true
+
+        // 1) 空闲态：最左固定品牌抽屉键（不可移除）+ 右侧 0–6 颗可定制纯圆形图标快捷栏
+        let brand = LianaPressButton(frame: .zero)
+        brand.surface = .plain
+        brand.rounded = 17
+        brand.accessibilityIdentifier = "drawer.open"
+        brand.accessibilityLabel = "松萝功能抽屉"
+        brand.accessibilityHint = "点按展开键盘功能抽屉与定制工具栏"
+        let brandPill = UIView()
+        brandPill.tag = 0xB8A1
+        brandPill.isUserInteractionEnabled = false
+        brandPill.backgroundColor = LianaPalette.primary
+        brandPill.layer.cornerCurve = .continuous
+        brandPill.layer.cornerRadius = 17
+        brandPill.translatesAutoresizingMaskIntoConstraints = false
+        brand.addSubview(brandPill)
+        let brandIcon = UIImageView(image: UIImage(systemName: "leaf.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))?.withRenderingMode(.alwaysTemplate))
+        brandIcon.tag = 0xB8A2
+        brandIcon.tintColor = LianaPalette.onPrimary
+        brandIcon.contentMode = .scaleAspectFit
+        brandIcon.isUserInteractionEnabled = false
+        brandIcon.translatesAutoresizingMaskIntoConstraints = false
+        brandPill.addSubview(brandIcon)
+        let brandPref = brandPill.heightAnchor.constraint(equalToConstant: 34)
+        brandPref.priority = .init(900)
+        NSLayoutConstraint.activate([
+            brandPill.centerXAnchor.constraint(equalTo: brand.centerXAnchor),
+            brandPill.centerYAnchor.constraint(equalTo: brand.centerYAnchor),
+            brandPref,
+            brandPill.heightAnchor.constraint(lessThanOrEqualTo: brand.heightAnchor, constant: -4),
+            brandPill.widthAnchor.constraint(equalTo: brandPill.heightAnchor),
+            brandIcon.centerXAnchor.constraint(equalTo: brandPill.centerXAnchor),
+            brandIcon.centerYAnchor.constraint(equalTo: brandPill.centerYAnchor),
+            brandIcon.widthAnchor.constraint(equalTo: brandPill.widthAnchor, multiplier: 0.56),
+            brandIcon.heightAnchor.constraint(equalTo: brandPill.heightAnchor, multiplier: 0.56),
+        ])
+        brand.addAction(UIAction { [weak self] _ in self?.toggleDrawer() }, for: .touchUpInside)
+        brand.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(brand)
+        brandDrawerButton = brand
+        brandLeadingConstraint = brand.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 6)
+        brandHeightConstraint = brand.heightAnchor.constraint(equalToConstant: effectiveBarHeight)
+        NSLayoutConstraint.activate([
+            brandLeadingConstraint,
+            brand.widthAnchor.constraint(equalToConstant: 44),
+            brandHeightConstraint,
+            brand.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+        ])
+
         entryDock = UIStackView()
         entryDock.axis = .horizontal
         entryDock.distribution = .fillEqually
         entryDock.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(entryDock)
         entryLeading = entryDock.leadingAnchor.constraint(equalTo: header.leadingAnchor)
-        NSLayoutConstraint.activate([entryLeading, entryDock.widthAnchor.constraint(equalToConstant: Self.dockWidth), entryDock.heightAnchor.constraint(equalToConstant: Self.dockHeight), entryDock.centerYAnchor.constraint(equalTo: header.centerYAnchor)])
+        dockWidthConstraint = entryDock.widthAnchor.constraint(equalToConstant: CGFloat(preferences.toolbarEntries.count) * Self.dockEntryWidth)
+        dockHeightConstraint = entryDock.heightAnchor.constraint(equalToConstant: effectiveBarHeight)
+        NSLayoutConstraint.activate([
+            entryLeading,
+            dockWidthConstraint,
+            dockHeightConstraint,
+            entryDock.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+        ])
         entryDock.accessibilityIdentifier = "layout.drag"
         entryDock.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragLayout(_:))))
-        let devices = railEntry("waveform", title: "语音", label: "语音输入", id: "devices.open")
-        deviceEntry = devices
-        devices.accessibilityHint = "点按打开语音与外接设备；本地语音在主 App 录音，回键盘接收"
-        // 点按：去宿主 App 录音（键盘扩展拿不到麦克风，只能接力）；
-        // 长按：把上次录好的文字直接粘上来。
-        devices.addAction(UIAction { [weak self] _ in self?.openHostVoice() }, for: .touchUpInside)
-        devices.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(onVoiceHold(_:))))
-        entryDock.addArrangedSubview(devices)
-        let clipboard = railEntry("doc.on.clipboard", title: "剪贴", label: "剪贴板", id: "clip.open")
-        clipboardEntry = clipboard
-        clipboard.addAction(UIAction { [weak self] _ in self?.toggleClipboard() }, for: .touchUpInside)
-        entryDock.addArrangedSubview(clipboard)
-        let files = railEntry("tray.and.arrow.down", title: "文件", label: "发送文件", id: "file.open")
-        filesEntry = files
-        files.addAction(UIAction { [weak self] _ in
-            self?.activePanelEntryID = "file.open"
-            self?.receiveFromDock()
-        }, for: .touchUpInside)
-        entryDock.addArrangedSubview(files)
-        let faces = railEntry("face.smiling", title: "表情", label: "表情", id: "faces.open")
-        facesEntry = faces
-        faces.addAction(UIAction { [weak self] _ in
-            self?.activePanelEntryID = "faces.open"
-            self?.openTools(section: 1)
-        }, for: .touchUpInside)
-        entryDock.addArrangedSubview(faces)
-        let tools = railEntry("square.grid.2x2", title: "更多", label: "更多功能：输入工具与命令台", id: "tools.open")
-        toolEntry = tools
-        tools.accessibilityHint = "点按打开命令台；长按直达工具面板；拖动可调整键盘高度与入口位置"
-        tools.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "增高键盘", target: self, selector: #selector(increaseHeight)),
-            UIAccessibilityCustomAction(name: "降低键盘", target: self, selector: #selector(decreaseHeight)),
-        ]
-        // 短按进命令台（一个键 + 当前对象 + 算子）；长按直达旧的四格工具面板。
-        // 命令台是主路径，旧面板降级成它里面的「更多工具」。
-        tools.addAction(UIAction { [weak self] _ in self?.toggleCommands() }, for: .touchUpInside)
-        // cancelsTouchesInView 默认为真，所以长按松手不会再触发上面那个短按回调。
-        let legacyPress = UILongPressGestureRecognizer(target: self, action: #selector(openLegacyToolsLongPress(_:)))
-        legacyPress.minimumPressDuration = 0.4
-        tools.addGestureRecognizer(legacyPress)
-        entryDock.addArrangedSubview(tools)
-        let settings = railEntry("slider.horizontal.3", title: "布局", label: "布局与手感", id: "layout.settings")
-        layoutEntry = settings
-        settings.addAction(UIAction { [weak self] _ in self?.toggleAdjustments() }, for: .touchUpInside)
-        entryDock.addArrangedSubview(settings)
-        clearButton = toolbarButton("xmark", label: "取消当前输入", id: "composition.clear")
-        clearButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(clearButton)
-        NSLayoutConstraint.activate([clearButton.leadingAnchor.constraint(equalTo: composingLabel.trailingAnchor), clearButton.centerYAnchor.constraint(equalTo: header.centerYAnchor), clearButton.widthAnchor.constraint(equalToConstant: 44), clearButton.heightAnchor.constraint(equalToConstant: 44)])
-        clearButton.addAction(UIAction { [weak self] _ in
-            self?.handwritingPanel?.clear(); self?.send(.clear)
-        }, for: .touchUpInside)
-        tradButton = UIButton(type: .system)
-        tradButton.setTitle("简", for: .normal)
-        tradButton.accessibilityLabel = "切换简繁体"
-        tradButton.addAction(UIAction { [weak self] _ in self?.onTraditionalToggle() }, for: .touchUpInside)
-        root.addArrangedSubview(header)
-        heightConstraint = view.heightAnchor.constraint(equalToConstant: Self.headerHeight + Self.stripHeight + keyboardAreaHeight + 12 + CGFloat(preferences.bottomPadding))
-        heightConstraint?.priority = .init(999)
-        heightConstraint?.isActive = true
+        rebuildEntryDock()
 
-        // 候选栏（横向滚动）
+        // 2) 输入态：候选词条（与空闲快捷栏共享同一 44pt 槽位；降级模式左端展示紧凑拼音胶囊）
+        let stripRow = UIView()
+        candidateRow = stripRow
+        stripRow.backgroundColor = .clear
+        stripRow.isHidden = true
+        stripRow.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(stripRow)
+        NSLayoutConstraint.activate([
+            stripRow.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            stripRow.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            stripRow.topAnchor.constraint(equalTo: header.topAnchor),
+            stripRow.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+        ])
+
+        composingLabel = UILabel()
+        composingLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        composingLabel.textColor = LianaTheme.secondary
+        composingLabel.lineBreakMode = .byTruncatingMiddle
+        composingLabel.accessibilityIdentifier = "composition"
+        composingLabel.translatesAutoresizingMaskIntoConstraints = false
+        stripRow.addSubview(composingLabel)
+        compositionLeading = composingLabel.leadingAnchor.constraint(equalTo: stripRow.leadingAnchor, constant: 8)
+        compositionWidth = composingLabel.widthAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            compositionLeading,
+            compositionWidth,
+            composingLabel.centerYAnchor.constraint(equalTo: stripRow.centerYAnchor),
+        ])
+
         let scroll = UIScrollView()
         candidateScroll = scroll
         scroll.isHidden = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.showsHorizontalScrollIndicator = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        stripHeight = scroll.heightAnchor.constraint(equalToConstant: Self.stripHeight); stripHeight.isActive = true
+        stripHeight = scroll.heightAnchor.constraint(equalToConstant: Self.barHeight); stripHeight.isActive = true
         candidateStrip = UIStackView()
         candidateStrip.translatesAutoresizingMaskIntoConstraints = false
         candidateStrip.axis = .horizontal
-        candidateStrip.spacing = 10
-        candidateStrip.layoutMargins = UIEdgeInsets(top: 1, left: 8, bottom: 1, right: 8)
+        candidateStrip.spacing = 8
+        candidateStrip.layoutMargins = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         candidateStrip.isLayoutMarginsRelativeArrangement = true
         candidateStrip.insetsLayoutMarginsFromSafeArea = false
         scroll.addSubview(candidateStrip)
@@ -383,10 +705,8 @@ class KeyboardViewController: UIInputViewController {
             candidateStrip.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
             candidateStrip.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
         ])
-        let stripRow = UIView()
-        stripRow.translatesAutoresizingMaskIntoConstraints = false
-        stripRow.heightAnchor.constraint(equalToConstant: Self.stripHeight).isActive = true
         stripRow.addSubview(scroll)
+
         translationChip = LianaPressButton(frame: .zero)
         translationChip.surface = .utility
         translationChip.rounded = 8
@@ -403,32 +723,81 @@ class KeyboardViewController: UIInputViewController {
         stripRow.addSubview(translationChip)
         translationChip.translatesAutoresizingMaskIntoConstraints = false
         translationChipWidth = translationChip.widthAnchor.constraint(equalToConstant: 0)
+
+        clearButton = toolbarButton("xmark", label: "取消当前输入", id: "composition.clear")
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        stripRow.addSubview(clearButton)
+        clearButton.addAction(UIAction { [weak self] _ in
+            self?.handwritingPanel?.clear(); self?.send(.clear)
+        }, for: .touchUpInside)
+
+        clearHeightConstraint = clearButton.heightAnchor.constraint(equalToConstant: effectiveBarHeight)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: stripRow.leadingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: composingLabel.trailingAnchor, constant: 2),
             scroll.topAnchor.constraint(equalTo: stripRow.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: stripRow.bottomAnchor),
-            scroll.trailingAnchor.constraint(equalTo: translationChip.leadingAnchor, constant: -6),
-            translationChip.trailingAnchor.constraint(equalTo: stripRow.trailingAnchor, constant: -8),
+            scroll.trailingAnchor.constraint(equalTo: translationChip.leadingAnchor, constant: -4),
+            translationChip.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -2),
             translationChip.centerYAnchor.constraint(equalTo: stripRow.centerYAnchor),
-            translationChip.heightAnchor.constraint(equalToConstant: 32),
+            translationChip.heightAnchor.constraint(equalToConstant: 30),
             translationChipWidth,
+            clearButton.trailingAnchor.constraint(equalTo: stripRow.trailingAnchor, constant: -2),
+            clearButton.centerYAnchor.constraint(equalTo: stripRow.centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 36),
+            clearHeightConstraint,
         ])
-        root.addArrangedSubview(stripRow)
-        root.setCustomSpacing(4, after: stripRow)
 
-        // 键盘区：几何随宽度变化整体重建（字母行 + 功能行 + 中缝工作台）
-        let area = UIView()
+        tradButton = UIButton(type: .system)
+        tradButton.setTitle("简", for: .normal)
+        tradButton.accessibilityLabel = "切换简繁体"
+        tradButton.addAction(UIAction { [weak self] _ in self?.onTraditionalToggle() }, for: .touchUpInside)
+
+        root.addArrangedSubview(header)
+        root.setCustomSpacing(effectiveBarSpacing, after: header)
+        heightConstraint = view.heightAnchor.constraint(equalToConstant: effectiveBarHeight + effectiveBarSpacing + keyboardAreaHeight + effectiveBottomInset + CGFloat(preferences.bottomPadding))
+        heightConstraint?.priority = .init(999)
+        heightConstraint?.isActive = true
+
+        // 键盘区：统一触控表面（双指 Rollover + 零死区热区 + 0ms 按下反馈）
+        let area = KeyboardSurfaceView()
+        area.backgroundColor = .clear
         area.translatesAutoresizingMaskIntoConstraints = false
         areaHeight = area.heightAnchor.constraint(equalToConstant: keyboardAreaHeight)
         areaHeight.isActive = true
         area.accessibilityIdentifier = "keyboard.keys"
         area.clipsToBounds = true
+        area.calloutHost = view
+        area.hasActiveOverlay = { [weak self] point in
+            guard let self else { return false }
+            let overlays: [UIView?] = [
+                self.drawerPanel, self.customizerPanel,
+                self.adjustmentPanel, self.devicePanel, self.featurePanel,
+                self.clipboardPanel, self.coachPanel, self.commandSheet,
+                self.gesturePanel, self.handwritingPanel
+            ]
+            for overlay in overlays {
+                if let overlay, !overlay.isHidden, overlay.superview != nil {
+                    let local = self.keyboardArea.convert(point, to: overlay)
+                    if overlay.bounds.contains(local) { return true }
+                }
+            }
+            return false
+        }
+        area.onKeyTouchDown = { [weak self] _ in
+            if self?.hapticsEnabled == true { self?.hapticLight.impactOccurred(intensity: 0.35) }
+        }
+        area.onBackspaceRepeat = { [weak self] in
+            self?.onBackspace()
+        }
         keyboardArea = area
         let glide = GlidePan(target: self, action: #selector(onGlide(_:)))
         glide.allow = { [weak self] point in
-            guard let self, self.page == .letters, (self.english || self.method == .pinyin), self.featurePanel == nil, self.adjustmentPanel == nil, self.devicePanel == nil,
-                  let key = self.keyboardArea.hitTest(point, with: nil) as? UIButton, let title = key.title(for: .normal) else { return false }
-            return title.count == 1 && title.first!.isASCII && title.first!.isLetter
+            guard let self, !self.isPureNumericPad, self.activeFieldMode != .secure,
+                  self.page == .letters, (self.effectiveEnglish || self.method == .pinyin), self.featurePanel == nil, self.adjustmentPanel == nil, self.devicePanel == nil, self.clipboardPanel == nil, self.coachPanel == nil, self.commandSheet == nil,
+                  let key = self.keyboardArea.keyButton(at: point),
+                  let title = key.title(for: .normal),
+                  title.count == 1, let first = title.first else { return false }
+            return first.isASCII && first.isLetter
         }
         area.addGestureRecognizer(glide)
         root.addArrangedSubview(area)
@@ -519,33 +888,59 @@ class KeyboardViewController: UIInputViewController {
         dismissOTPChip()
     }
 
+    /// 计算考虑横屏安全区（灵动岛/刘海）与最大宽封顶后的水平落位。
+    private func horizontalBounds(maxWidth: CGFloat? = nil, minInset: CGFloat = 4) -> (leading: CGFloat, trailing: CGFloat, width: CGFloat) {
+        let total = view.bounds.width
+        let safeL = max(minInset, view.safeAreaInsets.left)
+        let safeR = max(minInset, view.safeAreaInsets.right)
+        let safeSpan = max(200, total - safeL - safeR)
+        let contentW = maxWidth.map { min(safeSpan, $0) } ?? safeSpan
+        let slack = max(0, safeSpan - contentW)
+        let leading = safeL + slack * CGFloat(preferences.alignment)
+        let trailing = max(safeR, total - leading - contentW)
+        return (leading, trailing, contentW)
+    }
+
     /// L1 连续性：只有几何签名变化才重建，且重建只换视图、不动输入状态。
     private func rebuildKeyboardIfNeeded(animated: Bool) {
         guard !isAssembling else { return }
         let width = view.bounds.width
         guard width > 0 else { return }
 
-        let effectiveWidth = width >= 600 ? width : preferences.contentWidth(in: width)
+        let compact = isLandscapeCompact
+        let safeL = max(4, view.safeAreaInsets.left)
+        let safeR = max(4, view.safeAreaInsets.right)
+        let safeSpan = max(280, width - safeL - safeR)
+        let effectiveWidth: CGFloat
+        if compact {
+            effectiveWidth = min(safeSpan, Self.landscapeQwertyMaxWidth)
+        } else if width >= 600 {
+            effectiveWidth = width
+        } else {
+            effectiveWidth = preferences.contentWidth(in: width)
+        }
         let layout = FoldLayout.derive(
             width: effectiveWidth,
-            regularWidth: traitCollection.horizontalSizeClass == .regular,
+            regularWidth: traitCollection.horizontalSizeClass == .regular && !compact,
             rememberedSoloPitch: FoldLayoutMemory.rememberedSoloPitch,
-            keyHeight: CGFloat(preferences.keyHeight)
+            keyHeight: effectiveKeyHeight
         )
-        let signature = layout.signature + "-\(width)-\(preferences.alignment)-\(page)-\(shifted)-\(capsLocked)-\(currentMode())-\(preferences.nineKeyLayout.rawValue)"
+        let signature = layout.signature + "-\(width)-\(Int(safeL))-\(Int(safeR))-\(compact)-\(preferences.alignment)-\(page)-\(shifted)-\(capsLocked)-\(currentMode())-\(activeFieldMode.rawValue)-\(phonePadSymbols)-\(preferences.nineKeyLayout.rawValue)-\(needsInputModeSwitchKey)"
         guard signature != layoutSignature else { return }
 
         layoutSignature = signature
-        if layout.mode == .solo {
+        if layout.mode == .solo && !compact {
             FoldLayoutMemory.rememberSolo(pitch: layout.pitch, width: width)
         }
 
         isAssembling = true
         let apply: () -> Void = { [weak self] in
             guard let self else { return }
-            if self.method == .handwriting && !self.english && self.page == .letters {
+            if self.isPureNumericPad {
+                self.assembleNumberPad()
+            } else if self.method == .handwriting && !self.effectiveEnglish && self.page == .letters {
                 self.assembleHandwriting()
-            } else if self.method == .t9 && !self.english && self.page == .letters {
+            } else if self.method == .t9 && !self.effectiveEnglish && self.page == .letters {
                 self.assembleNineKey(layout)
             } else { switch layout.mode {
             case .solo: self.assembleSolo(layout)
@@ -556,16 +951,19 @@ class KeyboardViewController: UIInputViewController {
         apply()
         isAssembling = false
 
-        // 重建后：中/简/EN 标题、候选都必须原地恢复（L2）
+        // 重建后：中/简/EN 标题、候选、动作键名都必须原地恢复（L2）
         syncModeLabels()
+        updateReturnKeyAppearance()
         renderCandidates()
+        if let drawerPanel { keyboardArea.bringSubviewToFront(drawerPanel) }
+        if let customizerPanel { keyboardArea.bringSubviewToFront(customizerPanel) }
         if let adjustmentPanel { keyboardArea.bringSubviewToFront(adjustmentPanel) }
         if let devicePanel { keyboardArea.bringSubviewToFront(devicePanel) }
         if let featurePanel { keyboardArea.bringSubviewToFront(featurePanel) }
         if let clipboardPanel { keyboardArea.bringSubviewToFront(clipboardPanel) }
     }
 
-    // MARK: - 布局 A：单块（外屏 / 手机）
+    // MARK: - 布局 A：单块（外屏 / 手机 / 横屏紧凑）
 
     private func assembleSolo(_ layout: FoldLayout) {
         resetKeyboardArea()
@@ -576,12 +974,16 @@ class KeyboardViewController: UIInputViewController {
 
         let column = UIStackView()
         column.axis = .vertical
-        column.spacing = Self.rowSpacing
+        column.spacing = effectiveRowSpacing
         column.alignment = .center
         column.translatesAutoresizingMaskIntoConstraints = false
         keyboardArea.addSubview(column)
+        let safeL = max(layout.margin, view.safeAreaInsets.left)
+        let safeR = max(layout.margin, view.safeAreaInsets.right)
+        let slack = max(0, view.bounds.width - safeL - safeR - avail)
+        let centerX = safeL + slack * CGFloat(preferences.alignment) + avail / 2
         NSLayoutConstraint.activate([
-            column.centerXAnchor.constraint(equalTo: keyboardArea.leadingAnchor, constant: (view.bounds.width - avail - 2 * layout.margin) * CGFloat(preferences.alignment) + layout.margin + avail / 2),
+            column.centerXAnchor.constraint(equalTo: keyboardArea.leadingAnchor, constant: centerX),
             column.topAnchor.constraint(equalTo: keyboardArea.topAnchor),
             column.bottomAnchor.constraint(equalTo: keyboardArea.bottomAnchor),
         ])
@@ -600,23 +1002,50 @@ class KeyboardViewController: UIInputViewController {
             column.addArrangedSubview(row)
         }
 
-        // 功能行（外屏通栏，拇指公共区）
+        // 功能行（外屏通栏，拇指公共区；URL/Email 自动切出专属快捷标点）
         column.addArrangedSubview(soloFunctionRow(layout, avail: avail))
     }
 
     private func soloFunctionRow(_ layout: FoldLayout, avail: CGFloat) -> UIStackView {
-        let fnWidth = min(50, (avail - 72 - 5 * layout.gap) / 5)
-        let spaceWidth = avail - 5 * fnWidth - 5 * layout.gap
-        let items: [(String, CGFloat, () -> Void)] = [
+        let showGlobe = needsInputModeSwitchKey
+        if activeFieldMode == .url || activeFieldMode == .email {
+            let fnCount: CGFloat = showGlobe ? 5 : 4
+            let fnWidth = min(52, (avail - 72 - fnCount * layout.gap) / fnCount)
+            let spaceWidth = avail - fnCount * fnWidth - fnCount * layout.gap
+            var items: [(String, CGFloat, () -> Void)] = [
+                (page == .letters ? "123" : "ABC", fnWidth, { [weak self] in self?.togglePage() }),
+            ]
+            if showGlobe { items.append(("🌐", fnWidth, {})) }
+            let primarySym = activeFieldMode == .email ? "@" : "/"
+            let secondarySym = "."
+            items.append((primarySym, fnWidth, { [weak self] in self?.insertText(primarySym) }))
+            items.append(("空格", spaceWidth, { [weak self] in self?.onSpace() }))
+            items.append((secondarySym, fnWidth, { [weak self] in self?.insertText(secondarySym) }))
+            items.append(("⏎", fnWidth, { [weak self] in self?.onEnter() }))
+            let row = letterRow(items, height: layout.keyHeight, gap: layout.gap)
+            modeButton = nil
+            if let dotBtn = row.arrangedSubviews[items.count - 2] as? UIButton {
+                dotBtn.menu = UIMenu(children: [".com", ".cn", ".net", ".org", ".io"].map { tld in
+                    UIAction(title: tld) { [weak self] _ in self?.insertText(tld) }
+                })
+                dotBtn.showsMenuAsPrimaryAction = false
+            }
+            return row
+        }
+        let fnCount: CGFloat = showGlobe ? 5 : 4
+        let fnWidth = min(52, (avail - 72 - fnCount * layout.gap) / fnCount)
+        let spaceWidth = avail - fnCount * fnWidth - fnCount * layout.gap
+        var items: [(String, CGFloat, () -> Void)] = [
             (page == .letters ? "123" : "ABC", fnWidth, { [weak self] in self?.togglePage() }),
-            ("🌐", fnWidth, {}),
-            ("中", fnWidth, { [weak self] in self?.onModeToggle() }),
-            ("空格", spaceWidth, { [weak self] in self?.onSpace() }),
-            (!english && method == .mspy ? ";" : (!english ? "，" : ","), fnWidth, { [weak self] in self?.onPunctuation() }),
-            ("⏎", fnWidth, { [weak self] in self?.onEnter() }),
         ]
+        if showGlobe { items.append(("🌐", fnWidth, {})) }
+        let modeIndex = items.count
+        items.append(("中", fnWidth, { [weak self] in self?.onModeToggle() }))
+        items.append(("空格", spaceWidth, { [weak self] in self?.onSpace() }))
+        items.append((!effectiveEnglish && method == .mspy ? ";" : (!effectiveEnglish ? "，" : ","), fnWidth, { [weak self] in self?.onPunctuation() }))
+        items.append(("⏎", fnWidth, { [weak self] in self?.onEnter() }))
         let row = letterRow(items, height: layout.keyHeight, gap: layout.gap)
-        modeButton = row.arrangedSubviews[2] as? UIButton
+        modeButton = row.arrangedSubviews[modeIndex] as? UIButton
         configureModeMenu()
         return row
     }
@@ -832,12 +1261,21 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func resetKeyboardArea() {
+        keyboardArea?.resetTouchTracking()
         gesturePanel?.removeFromSuperview(); gesturePanel = nil
         gestureHint?.removeFromSuperview(); gestureHint = nil
-        keyboardArea.subviews.filter { $0 !== adjustmentPanel && $0 !== devicePanel && $0 !== featurePanel && $0 !== coachPanel && $0 !== clipboardPanel }.forEach { $0.removeFromSuperview() }
+        keyboardArea.subviews.filter {
+            $0 !== drawerPanel && $0 !== customizerPanel && $0 !== adjustmentPanel && $0 !== devicePanel && $0 !== featurePanel && $0 !== coachPanel && $0 !== clipboardPanel
+        }.forEach { $0.removeFromSuperview() }
         handwritingPanel = nil
         backspaceButtons.removeAll()
         returnButtons.removeAll()
+        t9PunctuationRail = nil
+        t9SyllableScroll = nil
+        t9SyllableStack = nil
+        t9ResetButton = nil
+        renderedT9Syllables = []
+        renderedSelectedT9Syllable = nil
         wbComposing = nil
         wbGrid = nil
         wbCursor = nil
@@ -847,16 +1285,22 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - 视图工厂
 
     private func syncToolbarState() {
-        // 高亮跟随点击的入口：面板被谁打开就亮谁，不再全挂在「更多」上。
-        // 没有记录 opener 的旧路径（命令台内部跳转等）仍归「更多」。
+        let drawerActive = drawerPanel != nil || customizerPanel != nil
+        if let brand = brandDrawerButton, let icon = brand.viewWithTag(0xB8A2) as? UIImageView {
+            let symbol = drawerActive ? "chevron.up" : "leaf.fill"
+            icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))?.withRenderingMode(.alwaysTemplate)
+            brand.accessibilityValue = drawerActive ? "已展开" : nil
+        }
         let featureOpen = featurePanel != nil
-        var states: [(button: UIButton?, active: Bool)] = [
+        let states: [(button: UIButton?, active: Bool)] = [
             (deviceEntry, devicePanel != nil),
             (clipboardEntry, clipboardPanel != nil),
             (filesEntry, featureOpen && activePanelEntryID == "file.open"),
             (facesEntry, featureOpen && activePanelEntryID == "faces.open"),
             (toolEntry, (featureOpen && (activePanelEntryID == nil || activePanelEntryID == "tools.open")) || commandSheet != nil || coachPanel != nil),
             (layoutEntry, adjustmentPanel != nil),
+            (toolbarButtonsByEntry[.translate], BilingualSettings.isOn),
+            (toolbarButtonsByEntry[.traditional], traditional),
         ]
         for (button, active) in states {
             guard let button, button.isSelected != active else { continue }
@@ -864,8 +1308,226 @@ class KeyboardViewController: UIInputViewController {
             if active { button.accessibilityTraits.insert(.selected) } else { button.accessibilityTraits.remove(.selected) }
             if button === toolEntry { button.setImage(UIImage(systemName: active ? "keyboard" : "square.grid.2x2"), for: .normal) }
         }
-        if featurePanel == nil && commandSheet == nil && adjustmentPanel == nil && devicePanel == nil && coachPanel == nil && clipboardPanel == nil {
+        if drawerPanel == nil && customizerPanel == nil && featurePanel == nil && commandSheet == nil && adjustmentPanel == nil && devicePanel == nil && coachPanel == nil && clipboardPanel == nil {
             activePanelEntryID = nil
+        }
+    }
+
+    /// 按 `preferences.toolbarEntries` 动态重建 L1 顶栏快捷图标（0–6 个）。
+    private func rebuildEntryDock() {
+        guard entryDock != nil else { return }
+        for view in entryDock.arrangedSubviews {
+            entryDock.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        toolbarButtonsByEntry.removeAll()
+        deviceEntry = nil; clipboardEntry = nil; filesEntry = nil
+        facesEntry = nil; toolEntry = nil; layoutEntry = nil
+
+        let items = ToolbarEntryID.sanitize(preferences.toolbarEntries)
+        for item in items {
+            let button = railEntry(item.symbol, title: item.title, label: item.title, id: item.accessibilityID)
+            button.addAction(UIAction { [weak self] _ in self?.handleToolbarEntry(item) }, for: .touchUpInside)
+            switch item {
+            case .voice:
+                deviceEntry = button
+                button.accessibilityHint = "点按去主 App 录音；长按粘贴上次录音文字"
+                button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(onVoiceHold(_:))))
+            case .clipboard:
+                clipboardEntry = button
+                button.isEnabled = activeFieldMode != .secure
+            case .fileTransfer:
+                filesEntry = button
+            case .emoji:
+                facesEntry = button
+            case .commands:
+                toolEntry = button
+                let legacyPress = UILongPressGestureRecognizer(target: self, action: #selector(openLegacyToolsLongPress(_:)))
+                legacyPress.minimumPressDuration = 0.4
+                button.addGestureRecognizer(legacyPress)
+            case .settings:
+                layoutEntry = button
+            default:
+                break
+            }
+            toolbarButtonsByEntry[item] = button
+            entryDock.addArrangedSubview(button)
+        }
+        dockWidthConstraint?.constant = CGFloat(items.count) * Self.dockEntryWidth
+        syncToolbarState()
+    }
+
+    private func handleToolbarEntry(_ item: ToolbarEntryID) {
+        switch item {
+        case .emoji:
+            activePanelEntryID = "faces.open"
+            openTools(section: 1)
+        case .clipboard:
+            toggleClipboard()
+        case .voice:
+            openHostVoice()
+        case .phrases:
+            activePanelEntryID = "phrases.open"
+            openTools(section: 0)
+        case .translate:
+            BilingualSettings.isOn.toggle()
+            refreshTranslation()
+            syncToolbarState()
+            showGestureHint(BilingualSettings.isOn ? "双语翻译已开" : "双语翻译已关")
+        case .fileTransfer:
+            activePanelEntryID = "file.open"
+            receiveFromDock()
+        case .handwriting:
+            chooseMethod(.handwriting)
+        case .layoutSwitch:
+            toggleDrawer(openMethodPicker: true)
+        case .traditional:
+            onTraditionalToggle()
+            syncToolbarState()
+            showGestureHint(traditional ? "已切为繁体" : "已切为简体")
+        case .oneHanded:
+            cycleOneHandedMode()
+        case .commands:
+            toggleCommands()
+        case .settings:
+            toggleAdjustments()
+        }
+    }
+
+    private func oneHandedTitle() -> String {
+        if preferences.width >= 0.99 { return "单手模式" }
+        return preferences.alignment < 0.5 ? "左手单手" : "右手单手"
+    }
+
+    private func cycleOneHandedMode() {
+        if preferences.width >= 0.99 {
+            preferences.width = 0.86
+            preferences.alignment = 1.0
+            showGestureHint("已切为右手单手")
+        } else if preferences.alignment >= 0.5 {
+            preferences.width = 0.86
+            preferences.alignment = 0.0
+            showGestureHint("已切为左手单手")
+        } else {
+            preferences.width = 1.0
+            preferences.alignment = 0.5
+            showGestureHint("已恢复全宽标准")
+        }
+        applyPreferences()
+    }
+
+    /// 展开或收起 L2 键盘抽屉（4×2 分页瓷砖 + 键盘选择 + 定制工具栏）。
+    private func toggleDrawer(openMethodPicker: Bool = false) {
+        closeGesturePanel()
+        if let panel = drawerPanel, !openMethodPicker {
+            drawerPanel = nil
+            syncToolbarState()
+            LianaMotion.dismiss(panel)
+            return
+        }
+        dismissOverlayPanels()
+        let state = KeyboardDrawerPanel.State(
+            methodTitle: method.title,
+            bilingualOn: BilingualSettings.isOn,
+            traditional: traditional,
+            oneHandedTitle: oneHandedTitle(),
+            currentMethod: method,
+            english: english
+        )
+        let panel = KeyboardDrawerPanel(state: state)
+        drawerPanel = panel
+        panel.onClose = { [weak self] in self?.closeActivePanel() }
+        panel.onSelectMethod = { [weak self] chosen in
+            self?.closeActivePanel()
+            self?.chooseMethod(chosen)
+        }
+        panel.onSelectEnglish = { [weak self] in
+            self?.closeActivePanel()
+            self?.chooseEnglish()
+        }
+        panel.onAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .voice:
+                self.closeActivePanel()
+                self.openHostVoice()
+            case .emoji:
+                self.activePanelEntryID = "faces.open"
+                self.openTools(section: 1)
+            case .methodPicker:
+                break
+            case .customizeToolbar:
+                self.openToolbarCustomizer()
+            case .clipboard:
+                self.toggleClipboard()
+            case .phrases:
+                self.activePanelEntryID = "phrases.open"
+                self.openTools(section: 0)
+            case .handwriting:
+                self.closeActivePanel()
+                self.chooseMethod(.handwriting)
+            case .translate:
+                BilingualSettings.isOn.toggle()
+                self.refreshTranslation()
+                self.toggleDrawer()
+                self.toggleDrawer()
+                self.showGestureHint(BilingualSettings.isOn ? "双语翻译已开" : "双语翻译已关")
+            case .traditional:
+                self.onTraditionalToggle()
+                self.toggleDrawer()
+                self.toggleDrawer()
+            case .oneHanded:
+                self.cycleOneHandedMode()
+                self.toggleDrawer()
+                self.toggleDrawer()
+            case .commands:
+                self.toggleCommands()
+            case .coach:
+                self.showCoachPanel()
+            case .adjustments:
+                self.toggleAdjustments()
+            case .transfer:
+                self.activePanelEntryID = "file.open"
+                self.receiveFromDock()
+            case .hostSettings:
+                self.openHostSettings()
+            case .dismissKeyboard:
+                self.closeActivePanel()
+                self.dismissKeyboard()
+            }
+        }
+        installPanel(panel)
+        if openMethodPicker { panel.showInlineMethodPicker() }
+    }
+
+    /// 打开前端「定制工具栏」面板：增删与拖拽改序实时同步到 L1 顶栏并落盘。
+    private func openToolbarCustomizer() {
+        dismissOverlayPanels()
+        let panel = ToolbarCustomizerPanel(pinned: preferences.toolbarEntries)
+        customizerPanel = panel
+        panel.onChange = { [weak self] updated in
+            guard let self else { return }
+            self.preferences.toolbarEntries = updated
+            self.preferences.save()
+            self.rebuildEntryDock()
+            self.updateGeometry()
+        }
+        panel.onBack = { [weak self] in self?.toggleDrawer() }
+        panel.onDone = { [weak self] in self?.closeActivePanel() }
+        panel.onHint = { [weak self] msg in self?.showGestureHint(msg) }
+        installPanel(panel)
+    }
+
+    /// 优先跳宿主 App 完整设置页；未开完全访问时平滑退回到键盘内轻设置。
+    private func openHostSettings() {
+        guard hasFullAccess, let url = URL(string: "liana://settings") else {
+            toggleAdjustments()
+            return
+        }
+        extensionContext?.open(url) { [weak self] opened in
+            if !opened {
+                DispatchQueue.main.async { self?.toggleAdjustments() }
+            }
         }
     }
 
@@ -887,46 +1549,72 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func applyAppearance(animated: Bool = false) {
-        let apply = { [self] in
+        let target: UIUserInterfaceStyle
         switch UserDefaults.standard.integer(forKey: "keyboard.appearance") {
-        case 1: overrideUserInterfaceStyle = .light
-        case 2: overrideUserInterfaceStyle = .dark
-        default: overrideUserInterfaceStyle = .unspecified
-        }
+        case 1: target = .light
+        case 2: target = .dark
+        default:
+            switch textDocumentProxy.keyboardAppearance {
+            case .dark: target = .dark
+            case .light: target = .light
+            default: target = .unspecified
             }
+        }
+        guard overrideUserInterfaceStyle != target else { return }
+        let apply = { [self] in
+            overrideUserInterfaceStyle = target
+        }
         if animated && isViewLoaded && LianaMotion.enabled { UIView.transition(with: view, duration: 0.16, options: [.transitionCrossDissolve, .allowUserInteraction], animations: apply) } else { apply() }
     }
 
-    /// 候选条（含译文入口）固定占一行；不再有「并进顶栏」的横屏变体，
-    /// 避免切换方向时高度和命中区域同时变化。
+    /// 单层智能顶栏（竖屏 44pt / 横屏游戏紧凑 34pt / 纯数字盘 0pt）+ 饱满 4 行键区：
+    /// 高度恒定、输入态不跳动，横屏游戏严格收敛到 ≤ 182pt 并避开灵动岛安全区。
     private func updateGeometry() {
-        // 键盘高度恒定：候选条的 46pt 永远预留。若跟着「有没有候选」伸缩，
-        // 每输入一个词键盘都会上下跳一次，快速连点必然错行。
-        let requested = Self.headerHeight + Self.stripHeight + keyboardAreaHeight + view.safeAreaInsets.bottom + 12 + CGFloat(preferences.bottomPadding)
-        // 这里在每次击键的候选渲染路径上：给常量赋同一个值也会把布局标记为脏，
-        // 全部先比对再赋值，值没变就不做任何事。
+        let barH = effectiveBarHeight
+        let barGap = effectiveBarSpacing
+        let bottomPad = isLandscapeCompact ? 0 : CGFloat(preferences.bottomPadding)
+        let requested = barH + barGap + keyboardAreaHeight + view.safeAreaInsets.bottom + effectiveBottomInset + bottomPad
         if heightConstraint?.constant != requested { heightConstraint?.constant = requested }
         if let keyboardView = inputView as? KeyboardInputView, keyboardView.requestedHeight != requested { keyboardView.requestedHeight = requested }
         let preferred = CGSize(width: view.bounds.width, height: requested)
         if preferredContentSize != preferred { preferredContentSize = preferred }
+        if headerHeightConstraint?.constant != barH { headerHeightConstraint?.constant = barH }
+        if stripHeight?.constant != barH { stripHeight?.constant = barH }
+        if brandHeightConstraint?.constant != barH { brandHeightConstraint?.constant = barH }
+        if dockHeightConstraint?.constant != barH { dockHeightConstraint?.constant = barH }
+        if clearHeightConstraint?.constant != barH { clearHeightConstraint?.constant = barH }
+        if chromeHeader?.isHidden != (barH == 0) { chromeHeader?.isHidden = (barH == 0) }
+        chromeRoot?.setCustomSpacing(barGap, after: chromeHeader)
         if areaHeight?.constant != keyboardAreaHeight { areaHeight?.constant = keyboardAreaHeight }
-        let bottom = -8 - CGFloat(preferences.bottomPadding)
+        let bottom = -effectiveBottomInset - bottomPad
         if rootBottom?.constant != bottom { rootBottom?.constant = bottom }
         guard entryDock != nil else { return }
-        let travel = max(0, view.bounds.width - Self.dockWidth - 16)
-        let x = 8 + travel * CGFloat(preferences.entryPosition)
+        let composing = !rawInput.isEmpty
+        if brandDrawerButton?.isHidden != composing { brandDrawerButton?.isHidden = composing }
+        let hideDock = composing || preferences.toolbarEntries.isEmpty || isLandscapeCompact
+        if entryDock.isHidden != hideDock { entryDock.isHidden = hideDock }
+        if candidateRow?.isHidden != !composing { candidateRow?.isHidden = !composing }
+        let safeL = max(6, view.safeAreaInsets.left + 4)
+        let safeR = max(6, view.safeAreaInsets.right + 4)
+        if brandLeadingConstraint?.constant != safeL { brandLeadingConstraint?.constant = safeL }
+        let currentDockW = CGFloat(preferences.toolbarEntries.count) * Self.dockEntryWidth
+        if dockWidthConstraint?.constant != currentDockW { dockWidthConstraint?.constant = currentDockW }
+        let dockMinX = safeL + 46
+        let travel = max(0, view.bounds.width - currentDockW - dockMinX - safeR)
+        let x = dockMinX + travel * CGFloat(preferences.entryPosition)
         if entryLeading.constant != x { entryLeading.constant = x }
-        let leftSpace = x - 12
-        let rightSpace = view.bounds.width - x - Self.dockWidth - 12
-        let leading = leftSpace >= rightSpace ? 8 : x + Self.dockWidth + 8
-        if compositionLeading.constant != leading { compositionLeading.constant = leading }
-        let available = max(0, max(leftSpace, rightSpace))
-        // 顶栏被 6 个入口占掉后，窄屏要优先保证组合串可见：空间不足时先收起清空按钮。
-        clearSuppressed = !rawInput.isEmpty && available < 64
-        if rawInput.isEmpty || clearSuppressed { clearButton?.isHidden = true }
-        let clearWidth: CGFloat = rawInput.isEmpty || clearSuppressed ? 0 : 44
-        let widthConstant = max(0, available - clearWidth)
-        if compositionWidth.constant != widthConstant { compositionWidth.constant = widthConstant }
+        // 输入框内联拼音开启时，顶栏全宽让给候选词；关闭（降级兼容模式）时左侧展示紧凑拼音胶囊。
+        let showInlineFallback = composing && !preferences.inlineMarkedText
+        if composingLabel.isHidden != !showInlineFallback { composingLabel.isHidden = !showInlineFallback }
+        let pillWidth: CGFloat = showInlineFallback ? min(104, max(56, view.bounds.width * 0.26)) : 0
+        if compositionLeading.constant != (showInlineFallback ? safeL : 0) {
+            compositionLeading.constant = showInlineFallback ? safeL : 0
+        }
+        if compositionWidth.constant != pillWidth { compositionWidth.constant = pillWidth }
+        clearSuppressed = false
+        clearButton?.isHidden = !composing
+        if let drawerPanel { keyboardArea.bringSubviewToFront(drawerPanel) }
+        if let customizerPanel { keyboardArea.bringSubviewToFront(customizerPanel) }
         if let adjustmentPanel { keyboardArea.bringSubviewToFront(adjustmentPanel) }
         if let devicePanel { keyboardArea.bringSubviewToFront(devicePanel) }
         if let featurePanel { keyboardArea.bringSubviewToFront(featurePanel) }
@@ -983,6 +1671,8 @@ class KeyboardViewController: UIInputViewController {
 
     /// 统一的面板关闭路径：下滑手势与各返回键都走这里，不管开着的是哪个面板。
     private func closeActivePanel() {
+        if let panel = drawerPanel { drawerPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
+        if let panel = customizerPanel { customizerPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let panel = adjustmentPanel { adjustmentPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let panel = featurePanel { featurePanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let panel = clipboardPanel { clipboardPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
@@ -1030,16 +1720,14 @@ class KeyboardViewController: UIInputViewController {
 
     /// 输入教练：本周做了什么、学会了什么、哪个学错了。
     private func showCoachPanel() {
-        featurePanel?.removeFromSuperview(); featurePanel = nil
-        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
-        coachPanel?.removeFromSuperview(); coachPanel = nil
+        dismissOverlayPanels()
         let panel = UIView(); panel.backgroundColor = LianaPalette.background; coachPanel = panel; installPanel(panel)
         let title = LianaUI.label("输入教练", size: 15, weight: .semibold)
         let done = toolbarButton("xmark", label: "返回键盘", id: "coach.done")
         done.widthAnchor.constraint(equalToConstant: 44).isActive = true
         done.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            self.coachPanel?.removeFromSuperview(); self.coachPanel = nil; // 面板关掉，键盘回来
+            self.coachPanel?.removeFromSuperview(); self.coachPanel = nil; self.syncToolbarState()
         }, for: .touchUpInside)
         let head = UIStackView(arrangedSubviews: [title, UIView(), done]); head.alignment = .center
         head.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(head)
@@ -1092,22 +1780,33 @@ class KeyboardViewController: UIInputViewController {
             size: 12, muted: true)
         stack.addArrangedSubview(detail)
 
-        let learned = engine.learnedWords(preview: true)
         stack.addArrangedSubview(LianaUI.label("学会的词", size: 15, weight: .semibold))
-        if learned.isEmpty {
-            stack.addArrangedSubview(LianaUI.label("还没有学新词。多打几次同一个词，它会自己浮上来。", size: 12, muted: true))
-        } else {
-            for item in learned {
-                stack.addArrangedSubview(learnedRow(word: item.word, count: item.count, stack: stack))
+        let learnedContainer = LianaUI.vertical(spacing: 6)
+        learnedContainer.addArrangedSubview(LianaUI.label("正在读取…", size: 12, muted: true))
+        stack.addArrangedSubview(learnedContainer)
+        engine.learnedWords(preview: true) { [weak self, weak learnedContainer, weak stack] learned in
+            guard let self, let learnedContainer, let stack else { return }
+            learnedContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            if learned.isEmpty {
+                learnedContainer.addArrangedSubview(LianaUI.label("还没有学新词。多打几次同一个词，它会自己浮上来。", size: 12, muted: true))
+            } else {
+                for item in learned {
+                    learnedContainer.addArrangedSubview(self.learnedRow(word: item.word, count: item.count, stack: stack))
+                }
             }
         }
 
-        let reset = LianaUI.button("清空全部学习记录", icon: "trash", role: .plain, id: "coach.reset") { [weak self] in
-            guard let self else { return }
+        let reset = LianaUI.button("清空全部学习记录", icon: "trash", role: .plain, id: "coach.reset") { [weak self, weak stack] in
+            guard let self, let stack else { return }
             let alert = UIAlertController(title: "清空学习记录", message: "删掉全部学过的词，候选排序回到词库默认。这一步不能撤销。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            alert.addAction(UIAlertAction(title: "清空", style: .destructive) { _ in
-                self.engine.resetLearning(); self.renderCoach(into: stack)
+            alert.addAction(UIAlertAction(title: "清空", style: .destructive) { [weak self, weak stack] _ in
+                guard let self, let stack else { return }
+                self.send(.resetLearning)
+                self.engine.whenIdle { [weak self, weak stack] in
+                    guard let self, let stack else { return }
+                    self.renderCoach(into: stack)
+                }
             })
             self.present(alert, animated: true)
         }
@@ -1125,11 +1824,13 @@ class KeyboardViewController: UIInputViewController {
     private func learnedRow(word: String, count: Int, stack: UIStackView) -> UIView {
         let name = LianaUI.label(word, size: 15, weight: .medium)
         let times = LianaUI.label("学过 \(count) 次", size: 11, muted: true)
-        let remove = LianaUI.button("删掉", role: .plain, id: "coach.forget.\(word)") { [weak self] in
-            guard let self else { return }
-            self.engine.forget(word)
-            self.renderCoach(into: stack)
-            self.renderCandidates()
+        let remove = LianaUI.button("删掉", role: .plain, id: "coach.forget.\(word)") { [weak self, weak stack] in
+            guard let self, let stack else { return }
+            self.send(.forget(word))
+            self.engine.whenIdle { [weak self, weak stack] in
+                guard let self, let stack else { return }
+                self.renderCoach(into: stack)
+            }
         }
         remove.widthAnchor.constraint(equalToConstant: 56).isActive = true
         let row = UIStackView(arrangedSubviews: [name, UIView(), times, remove])
@@ -1169,9 +1870,10 @@ class KeyboardViewController: UIInputViewController {
 
     private func toggleAdjustments() {
         closeGesturePanel()
+        if let panel = drawerPanel { drawerPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
+        if let panel = customizerPanel { customizerPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
         if let panel = adjustmentPanel { adjustmentPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
-        featurePanel?.removeFromSuperview(); featurePanel = nil
-        devicePanel?.stop(); devicePanel?.removeFromSuperview(); devicePanel = nil
+        dismissOverlayPanels()
         let panel = UIView(); panel.backgroundColor = LianaTheme.bg; adjustmentPanel = panel; installPanel(panel)
         let title = LianaUI.label("布局与手感", size: 15, weight: .semibold)
         let reset = LianaUI.button("重置", role: .plain, id: "layout.reset") { [weak self] in
@@ -1179,7 +1881,7 @@ class KeyboardViewController: UIInputViewController {
             self.preferences = KeyboardPreferences(); self.hapticsEnabled = true
             UserDefaults.standard.set(true, forKey: "keyboard.haptics")
             UserDefaults.standard.set(0, forKey: "keyboard.appearance")
-            self.applyAppearance(animated: true); self.applyPreferences()
+            self.applyAppearance(animated: true); self.rebuildEntryDock(); self.applyPreferences()
             self.adjustmentPanel?.removeFromSuperview(); self.adjustmentPanel = nil; self.toggleAdjustments()
         }
         reset.widthAnchor.constraint(equalToConstant: 64).isActive = true
@@ -1192,6 +1894,12 @@ class KeyboardViewController: UIInputViewController {
         NSLayoutConstraint.activate([scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor),scroll.topAnchor.constraint(equalTo: head.bottomAnchor),scroll.bottomAnchor.constraint(equalTo: panel.bottomAnchor)])
         let stack = LianaUI.vertical(spacing: 12); stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -24)])
+        // 重型配置（30+ 配色、动效、精细滑块、符号表、云端翻译 API）已收敛至宿主 App，
+        // 键盘前端仅保留首屏高频轻开关；点击直达 `liana://settings` 改完自动静默同步回键盘。
+        stack.addArrangedSubview(LianaUI.button("在松萝 App 中打开完整设置", icon: "arrow.up.forward.app", role: .primary, id: "layout.openHost") { [weak self] in
+            self?.openHostSettings()
+        })
+
         let theme = LianaUI.segment(["跟随系统", "雾白", "石墨黑"])
         theme.selectedSegmentIndex = min(2, max(0, UserDefaults.standard.integer(forKey: "keyboard.appearance")))
         theme.accessibilityLabel = "键盘主题"; theme.accessibilityIdentifier = "layout.appearance"
@@ -1199,28 +1907,6 @@ class KeyboardViewController: UIInputViewController {
             guard let self, let theme else { return }
             UserDefaults.standard.set(theme.selectedSegmentIndex, forKey: "keyboard.appearance"); self.applyAppearance(animated: true)
         }, for: .valueChanged); stack.addArrangedSubview(theme)
-
-        // 配色网格：当场预览，点一下立即生效（键盘、候选条、面板一起换）。
-        stack.addArrangedSubview(LianaUI.label("配色", size: 14, weight: .semibold))
-        stack.addArrangedSubview(ColorwayGrid { [weak self] in
-            self?.applyAppearance(animated: true)
-            self?.rebuildKeyboardIfNeeded(animated: true)
-        })
-        // 点击特效网格：九种，按下任意键当场试出效果。
-        stack.addArrangedSubview(LianaUI.label("点击特效", size: 14, weight: .semibold))
-        stack.addArrangedSubview(EffectGrid())
-        // 双语模式：候选条下方常显首选候选的目标语言译文。
-        let bilingualState = BilingualSettings.isOn ? "开" : "关"
-        stack.addArrangedSubview(LianaUI.button("双语模式 · " + bilingualState, icon: "character.bubble", role: .utility, id: "layout.bilingual") { [weak self] in
-            guard let self else { return }
-            BilingualSettings.isOn.toggle()
-            self.refreshTranslation()
-            self.toggleAdjustments(); self.toggleAdjustments()
-        })
-        // 符号页三行自己配；留空的行不显示。
-        stack.addArrangedSubview(LianaUI.button("符号页 · 自定义", icon: "textformat.abc", role: .utility, id: "layout.symbols") { [weak self] in
-            self?.editSymbolRows()
-        })
 
         let presets = UIStackView(); presets.spacing = 8; presets.distribution = .fillEqually
         for (index, name) in ["标准", "单手", "宽松"].enumerated() {
@@ -1254,10 +1940,37 @@ class KeyboardViewController: UIInputViewController {
             self.hapticsEnabled = feedback.isOn; UserDefaults.standard.set(feedback.isOn, forKey: "keyboard.haptics")
         }, for: .valueChanged)
         let feedbackRow = UIStackView(arrangedSubviews: [LianaUI.label("按键触感", size: 14),feedback]); feedbackRow.alignment = .center; feedbackRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true; stack.addArrangedSubview(feedbackRow)
+        let markedSwitch = UISwitch(); markedSwitch.isOn = preferences.inlineMarkedText; markedSwitch.onTintColor = LianaPalette.primary
+        markedSwitch.accessibilityIdentifier = "layout.markedText"; markedSwitch.accessibilityLabel = "输入框内联拼音（游戏等异常输入框可关闭）"
+        markedSwitch.addAction(UIAction { [weak self, weak markedSwitch] _ in
+            guard let self, let markedSwitch else { return }
+            self.preferences.inlineMarkedText = markedSwitch.isOn
+            if !markedSwitch.isOn { self.clearMarkedTextIfNeeded() }
+            self.applyPreferences()
+        }, for: .valueChanged)
+        let markedRow = UIStackView(arrangedSubviews: [LianaUI.label("输入框内联拼音", size: 14), markedSwitch]); markedRow.alignment = .center; markedRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true; stack.addArrangedSubview(markedRow)
         let advanced = LianaUI.vertical(spacing: 12); advanced.isHidden = true
-        let advancedButton = LianaUI.button("精细调节", icon: "slider.horizontal.3", role: .plain, id: "layout.advanced") { [weak advanced] in
+        let advancedButton = LianaUI.button("键盘内本地微调（离线兜底）", icon: "slider.horizontal.3", role: .plain, id: "layout.advanced") { [weak advanced] in
             advanced?.isHidden.toggle()
         }; stack.addArrangedSubview(advancedButton); stack.addArrangedSubview(advanced)
+        // 重型配色/动效/双语/符号表收进折叠区作离线兜底，主路径走上方宿主 App 完整设置。
+        advanced.addArrangedSubview(LianaUI.label("配色", size: 14, weight: .semibold))
+        advanced.addArrangedSubview(ColorwayGrid { [weak self] in
+            self?.applyAppearance(animated: true)
+            self?.rebuildKeyboardIfNeeded(animated: true)
+        })
+        advanced.addArrangedSubview(LianaUI.label("点击特效", size: 14, weight: .semibold))
+        advanced.addArrangedSubview(EffectGrid())
+        let bilingualState = BilingualSettings.isOn ? "开" : "关"
+        advanced.addArrangedSubview(LianaUI.button("双语模式 · " + bilingualState, icon: "character.bubble", role: .utility, id: "layout.bilingual") { [weak self] in
+            guard let self else { return }
+            BilingualSettings.isOn.toggle()
+            self.refreshTranslation()
+            self.toggleAdjustments(); self.toggleAdjustments()
+        })
+        advanced.addArrangedSubview(LianaUI.button("符号页 · 自定义", icon: "textformat.abc", role: .utility, id: "layout.symbols") { [weak self] in
+            self?.editSymbolRows()
+        })
         let script = LianaUI.segment(["简体", "繁体"]); script.selectedSegmentIndex = traditional ? 1 : 0; script.accessibilityLabel = "输出字形"
         script.addAction(UIAction { [weak self, weak script] _ in
             guard let self, let script else { return }; if (script.selectedSegmentIndex == 1) != self.traditional { self.onTraditionalToggle() }
@@ -1322,11 +2035,9 @@ class KeyboardViewController: UIInputViewController {
     private func toggleClipboard() {
         closeGesturePanel()
         if let panel = clipboardPanel { clipboardPanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return }
-        featurePanel?.removeFromSuperview(); featurePanel = nil
-        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
-        devicePanel?.stop(); devicePanel?.removeFromSuperview(); devicePanel = nil
+        dismissOverlayPanels()
         activePanelEntryID = "clip.open"
-        let panel = ClipboardPanel()
+        let panel = ClipboardPanel(hasFullAccess: { [weak self] in self?.hasFullAccess ?? false })
         clipboardPanel = panel
         installPanel(panel)
         panel.onInsert = { [weak self, weak panel] text in
@@ -1345,7 +2056,7 @@ class KeyboardViewController: UIInputViewController {
             // 云端润色（开启时）异步增强面板上的译文
             let config = self.translationConfig
             let key = self.translationKey
-            guard config.enabled, config.unusableReason(hasKey: !key.isEmpty) == nil else { return }
+            guard self.hasFullAccess, config.enabled, config.unusableReason(hasKey: !key.isEmpty) == nil else { return }
             self.cloud.translate(text: source, config: config, apiKey: key, draft: local) { result in
                 guard case .success(let text) = result else { return }
                 panel?.setTranslationResult(text)
@@ -1357,9 +2068,7 @@ class KeyboardViewController: UIInputViewController {
     private func toggleDevices() {
         closeGesturePanel()
         if let devicePanel { devicePanel.stop(); devicePanel.removeFromSuperview(); self.devicePanel = nil; syncToolbarState(); return }
-        featurePanel?.removeFromSuperview(); featurePanel = nil
-        adjustmentPanel?.removeFromSuperview()
-        adjustmentPanel = nil
+        dismissOverlayPanels()
         let panel = BluetoothDevicePanel(hasFullAccess: { [weak self] in self?.hasFullAccess ?? false }, insert: { [weak self] text in
             self?.commitPending()
             self?.insertText(text)
@@ -1395,13 +2104,13 @@ class KeyboardViewController: UIInputViewController {
 
     private func keyButton(_ title: String, action: @escaping () -> Void) -> UIButton {
         let b = LianaPressButton(frame: .zero)
-        b.isExclusiveTouch = true
+        b.isExclusiveTouch = false
         b.surface = .key; b.rounded = 8
         b.setTitle(title, for: .normal)
         b.setTitleColor(LianaTheme.text, for: .normal)
         let letter = title.count == 1 && title.first?.isASCII == true && title.first?.isLetter == true
         b.titleLabel?.font = LianaPalette.font(letter ? 20 : 15, weight: letter ? .regular : .medium, maximum: letter ? 25 : 20)
-        if ["123", "ABC", "#+=", "中", "⌫", "⇧", "⇪", "🌐", "←", "→"].contains(title) { b.surface = .utility }
+        if ["123", "ABC", "#+=", "中", "符号", "重输", "⌫", "⇧", "⇪", "🌐", "←", "→"].contains(title) { b.surface = .utility }
         if title == "⏎" { b.surface = .primary }
         if title == "空格" { b.titleLabel?.font = LianaPalette.font(15, maximum: 21) }
         b.layer.cornerRadius = 8
@@ -1415,7 +2124,9 @@ class KeyboardViewController: UIInputViewController {
             b.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         } else {
             b.addAction(UIAction { [weak self] _ in
-                if self?.hapticsEnabled == true { self?.hapticLight.impactOccurred(intensity: 0.35) }
+                if self?.hapticsEnabled == true, self?.keyboardArea?.isDispatchingSurfaceTap != true {
+                    self?.hapticLight.impactOccurred(intensity: 0.35)
+                }
                 action()
             }, for: .touchUpInside)
         }
@@ -1684,16 +2395,23 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func onPunctuation() {
-        if method == .mspy, !english, page == .letters { send(.feed(";")); return }
-        send(.literal(english ? "," : "，"))
+        if activeFieldMode == .secure { textDocumentProxy.insertText(","); return }
+        if method == .mspy, !effectiveEnglish, page == .letters { send(.feed(";")); return }
+        send(.literal(effectiveEnglish ? "," : "，"))
     }
 
     private func commitPending() {
+        if activeFieldMode == .secure || isPureNumericPad { return }
         send(.literal(""))
     }
 
     private func onLetter(_ ch: Character) {
-        if english || shifted {
+        if activeFieldMode == .secure {
+            textDocumentProxy.insertText(shifted ? String(ch).uppercased() : String(ch))
+            if shifted && !capsLocked { shifted = false; rebuildKeyboardIfNeeded(animated: false) }
+            return
+        }
+        if effectiveEnglish || shifted {
             send(.literal(shifted ? String(ch).uppercased() : String(ch)))
             if shifted && !capsLocked { shifted = false; rebuildKeyboardIfNeeded(animated: false) }
             return
@@ -1704,7 +2422,11 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func onBackspace() {
-        if method == .handwriting, !english, !rawInput.isEmpty { handwritingPanel?.undo(); return }
+        if activeFieldMode == .secure || isPureNumericPad {
+            textDocumentProxy.deleteBackward()
+            return
+        }
+        if method == .handwriting, !effectiveEnglish, !rawInput.isEmpty { handwritingPanel?.undo(); return }
         if !rawInput.isEmpty {
             rawInput.removeLast()
             // 九宫格的 raw 是数字串，不能回填到顶栏；等引擎的拼音 preedit。
@@ -1714,10 +2436,12 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func onSpace() {
+        if activeFieldMode == .secure { textDocumentProxy.insertText(" "); return }
         send(.space)
     }
 
     private func onEnter() {
+        if activeFieldMode == .secure || isPureNumericPad { textDocumentProxy.insertText("\n"); return }
         send(.enter)
     }
 
@@ -1734,17 +2458,17 @@ class KeyboardViewController: UIInputViewController {
 
     private func applyMode() {
         send(.mode(currentMode()))
-        modeButton?.setTitle(english ? "EN" : method.badge, for: .normal)
-        primaryLanguage = english ? "en-US" : method.textLanguage
+        modeButton?.setTitle(effectiveEnglish ? "EN" : method.badge, for: .normal)
+        primaryLanguage = effectiveEnglish ? "en-US" : method.textLanguage
         layoutSignature = ""
         rebuildKeyboardIfNeeded(animated: false)
     }
 
-    private func currentMode() -> String { english ? "en" : method.rawValue }
+    private func currentMode() -> String { effectiveEnglish ? "en" : method.rawValue }
 
     /// 视图重建后把状态重新贴回按钮（按钮是新建的，默认显示"中/简"）。
     private func syncModeLabels() {
-        modeButton?.setTitle(english ? "EN" : method.badge, for: .normal)
+        modeButton?.setTitle(effectiveEnglish ? "EN" : method.badge, for: .normal)
         tradButton?.setTitle(traditional ? "繁" : "简", for: .normal)
         configureModeMenu()
     }
@@ -1763,7 +2487,84 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func insertText(_ text: String) {
+        if activeFieldMode == .secure || isPureNumericPad {
+            textDocumentProxy.insertText(text)
+            return
+        }
         send(.literal(text))
+    }
+
+    private func returnKeyTitle() -> String {
+        if !rawInput.isEmpty { return "确认" }
+        switch textDocumentProxy.returnKeyType {
+        case .send: return "发送"
+        case .search, .google, .yahoo: return "搜索"
+        case .go: return "前往"
+        case .done: return "完成"
+        case .next: return "下一项"
+        case .join: return "加入"
+        case .route: return "路线"
+        case .continue: return "继续"
+        case .emergencyCall: return "紧急呼叫"
+        default: return "换行"
+        }
+    }
+
+    private func updateReturnKeyAppearance() {
+        let title = returnKeyTitle()
+        let hasSemanticReturn = textDocumentProxy.returnKeyType != .default
+        for button in returnButtons {
+            button.accessibilityLabel = rawInput.isEmpty ? title : "确认候选"
+            // 九键两行合一主按钮始终展示中文动作名；全键盘在有语义 returnKeyType（发送/搜索/前往等）时也展示中文动作名，默认换行保留图标。
+            if button.tag == 0x79E7 || hasSemanticReturn {
+                if button.image(for: .normal) != nil {
+                    UIView.performWithoutAnimation { button.setImage(nil, for: .normal) }
+                }
+                if button.title(for: .normal) != title {
+                    UIView.performWithoutAnimation { button.setTitle(title, for: .normal) }
+                }
+            } else {
+                if button.title(for: .normal) != nil {
+                    UIView.performWithoutAnimation { button.setTitle(nil, for: .normal) }
+                }
+                if button.image(for: .normal) == nil {
+                    UIView.performWithoutAnimation { button.setImage(UIImage(systemName: "return"), for: .normal) }
+                }
+            }
+        }
+    }
+
+    private func renderT9LeftRail() {
+        guard let punctRail = t9PunctuationRail, let sylScroll = t9SyllableScroll, let sylStack = t9SyllableStack else { return }
+        let showSyllables = method == .t9 && !english && page == .letters && !rawInput.isEmpty && !t9Syllables.isEmpty
+        if punctRail.isHidden != showSyllables { punctRail.isHidden = showSyllables }
+        if sylScroll.isHidden != !showSyllables { sylScroll.isHidden = !showSyllables }
+        if let reset = t9ResetButton {
+            reset.isEnabled = !rawInput.isEmpty
+        }
+        guard showSyllables else { return }
+        guard renderedT9Syllables != t9Syllables || renderedSelectedT9Syllable != selectedT9Syllable else { return }
+        renderedT9Syllables = t9Syllables
+        renderedSelectedT9Syllable = selectedT9Syllable
+        for view in sylStack.arrangedSubviews {
+            sylStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for syl in t9Syllables {
+            let b = LianaPressButton(frame: .zero)
+            b.surface = (syl == selectedT9Syllable) ? .primary : .plain
+            b.rounded = 6
+            b.setTitle(syl, for: .normal)
+            b.titleLabel?.font = LianaPalette.font(15, weight: syl == selectedT9Syllable ? .semibold : .medium, maximum: 18)
+            b.accessibilityIdentifier = "t9.syl." + syl
+            b.accessibilityLabel = "筛选拼音 " + syl
+            b.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            b.addAction(UIAction { [weak self] _ in
+                if self?.hapticsEnabled == true { self?.hapticLight.impactOccurred(intensity: 0.35) }
+                self?.send(.filterT9Syllable(syl))
+            }, for: .touchUpInside)
+            sylStack.addArrangedSubview(b)
+        }
     }
 
     // MARK: - 候选刷新（状态 → 渲染，两处入口共用）
@@ -1776,16 +2577,17 @@ class KeyboardViewController: UIInputViewController {
         composingLabel?.textColor = rawInput.isEmpty ? LianaPalette.muted : LianaPalette.ink
         updateGeometry()
         clearButton?.isHidden = rawInput.isEmpty || clearSuppressed
-        for button in returnButtons { button.accessibilityLabel = rawInput.isEmpty ? "换行" : "确认候选" }
-        guard renderedCandidates != candidates || renderedCandidateFont != preferences.candidateFont else { return }
-        renderedCandidates = candidates; renderedCandidateFont = preferences.candidateFont
+        updateReturnKeyAppearance()
+        renderT9LeftRail()
+        guard renderedCandidates != candidates || renderedLearned != learnedCandidates || renderedCandidateFont != preferences.candidateFont else { return }
+        renderedCandidates = candidates; renderedLearned = learnedCandidates; renderedCandidateFont = preferences.candidateFont
         // 译文只跟首位候选走：候选没变就不重挂，云端那路也不再重新起定时器。
         refreshTranslation()
         while candidateButtons.count < candidates.count {
             let button = candidateButton("", index: candidateButtons.count)
             candidateButtons.append(button); candidateStrip.addArrangedSubview(button)
         }
-        let learned = engine.learnedSet()
+        let learned = learnedCandidates
         let firstFont = UIFont.systemFont(ofSize: CGFloat(preferences.candidateFont), weight: .semibold)
         let restFont = UIFont.systemFont(ofSize: CGFloat(preferences.candidateFont), weight: .regular)
         for (i, button) in candidateButtons.enumerated() {
@@ -1835,6 +2637,8 @@ class KeyboardViewController: UIInputViewController {
     private func refreshTranslation() {
         translationWork?.cancel()
         cloud.cancel()
+        // 密码框/纯数字框强制关闭译文，保护隐私且不抢占空间
+        guard activeFieldMode != .secure, !isPureNumericPad else { setTranslation(""); return }
         // 双语模式关掉时整条隐藏：不多占一行，也不做无用的翻译
         guard BilingualSettings.isOn else { setTranslation(""); return }
         guard let top = candidates.first, !top.isEmpty else { setTranslation(""); return }
@@ -1842,7 +2646,7 @@ class KeyboardViewController: UIInputViewController {
         setTranslation(draft ?? "")
         let config = translationConfig
         let key = translationKey
-        guard config.enabled, config.unusableReason(hasKey: !key.isEmpty) == nil else { return }
+        guard hasFullAccess, config.enabled, config.unusableReason(hasKey: !key.isEmpty) == nil else { return }
         // 缓存命中由 CloudTranslator 自己短路；0.35s 去抖只挡连续击键
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1857,7 +2661,8 @@ class KeyboardViewController: UIInputViewController {
 
     private func setTranslation(_ text: String) {
         translationText = text
-        translationChipWidth?.constant = text.isEmpty ? 0 : 132
+        let cap = max(84, min(116, view.bounds.width * 0.28))
+        translationChipWidth?.constant = text.isEmpty ? 0 : cap
         translationChip?.isHidden = text.isEmpty
         let title = text.isEmpty ? "" : TranslationConfig.title(for: translationConfig.target) + " " + text
         translationChip?.setTitle(title, for: .normal)
@@ -1866,7 +2671,7 @@ class KeyboardViewController: UIInputViewController {
     private func localTranslator() -> MixedLanguageLine? {
         guard let language = TranslateLanguage(rawValue: translationConfig.target) else { return nil }
         if let translator { translator.language = language; return translator }
-        let line = MixedLanguageLine(lexicon: MobileLexicon(bundle: .main))
+        let line = MixedLanguageLine(lexicon: MobileLexicon(bundle: Bundle(for: KeyboardViewController.self)))
         line.language = language
         translator = line
         return line
@@ -1957,8 +2762,8 @@ class KeyboardViewController: UIInputViewController {
         b.setTitle(text, for: .normal)
         b.titleLabel?.font = .systemFont(ofSize: CGFloat(preferences.candidateFont), weight: index == 0 ? .semibold : .regular)
         b.rounded = 8
-        // 内边距上下 6pt：在 50pt 候选栏里吃满整行热区，相邻候选间距只隔 10pt
-        b.contentEdgeInsets = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
+        // 内边距上下 4pt：在 44pt 单层顶栏里保持整行触控热区，单屏多显示 1–2 个候选词
+        b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
         b.widthAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         b.tag = index
         b.accessibilityIdentifier = "candidate.\(index)"
@@ -1981,28 +2786,28 @@ class KeyboardViewController: UIInputViewController {
         let index = view.tag
         guard candidates.indices.contains(index) else { return }
         let word = candidates[index]
-        let learned = engine.learnedCount(for: word)
-        var lines: [String] = []
-        lines.append("当前第 \(index + 1) 位")
-        if learned > 0 {
-            lines.append("学过 \(learned) 次——选过它，下次会往前排")
-        } else {
-            lines.append("还没有学习记录，排序来自词库词频与上下文")
+        engine.learnedCount(for: word) { [weak self, weak view] learned in
+            guard let self, let view, self.visibleForInput else { return }
+            var lines: [String] = []
+            lines.append("当前第 \(index + 1) 位")
+            if learned > 0 {
+                lines.append("学过 \(learned) 次——选过它，下次会往前排")
+            } else {
+                lines.append("还没有学习记录，排序来自词库词频与上下文")
+            }
+            if index == 0 { lines.append("这是首选：空格会直接上屏它") }
+            let sheet = UIAlertController(title: "「\(word)」", message: lines.joined(separator: "\n"), preferredStyle: .actionSheet)
+            if learned > 0 {
+                sheet.addAction(UIAlertAction(title: "删掉这条学习记录", style: .destructive) { [weak self] _ in
+                    self?.send(.forget(word))
+                })
+            }
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+            if let pop = sheet.popoverPresentationController {
+                pop.sourceView = view; pop.sourceRect = view.bounds
+            }
+            self.present(sheet, animated: true)
         }
-        if index == 0 { lines.append("这是首选：空格会直接上屏它") }
-        let sheet = UIAlertController(title: "「\(word)」", message: lines.joined(separator: "\n"), preferredStyle: .actionSheet)
-        if learned > 0 {
-            sheet.addAction(UIAlertAction(title: "删掉这条学习记录", style: .destructive) { [weak self] _ in
-                guard let self else { return }
-                self.engine.forget(word)
-                self.renderCandidates()
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = view; pop.sourceRect = view.bounds
-        }
-        present(sheet, animated: true)
     }
 
     @objc private func onCandidateSwipeUp(_ g: UISwipeGestureRecognizer) {
@@ -2062,17 +2867,155 @@ extension KeyboardViewController {
         featurePanel?.removeFromSuperview(); featurePanel = nil
         applyMode()
     }
-    private func pinKeyboard(_ content: UIView) {
+    private func pinKeyboard(_ content: UIView, leading: CGFloat = 4, trailing: CGFloat = 4) {
         content.translatesAutoresizingMaskIntoConstraints = false
         keyboardArea.addSubview(content)
-        NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: keyboardArea.leadingAnchor, constant: 5),content.trailingAnchor.constraint(equalTo: keyboardArea.trailingAnchor, constant: -5),content.topAnchor.constraint(equalTo: keyboardArea.topAnchor),content.bottomAnchor.constraint(equalTo: keyboardArea.bottomAnchor)])
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: keyboardArea.leadingAnchor, constant: leading),
+            content.trailingAnchor.constraint(equalTo: keyboardArea.trailingAnchor, constant: -trailing),
+            content.topAnchor.constraint(equalTo: keyboardArea.topAnchor),
+            content.bottomAnchor.constraint(equalTo: keyboardArea.bottomAnchor),
+        ])
+    }
+
+    /// 纯数字 / 小数 / 电话 3×4 专属键盘：完全旁路中文与 T9 引擎、零顶栏、直出 ASCII。
+    private func assembleNumberPad() {
+        resetKeyboardArea()
+        let bounds = horizontalBounds(maxWidth: Self.numPadMaxWidth, minInset: 6)
+        let rowGap = effectiveRowSpacing
+        let colGap: CGFloat = 6
+        let keyH = effectiveKeyHeight
+
+        let column = UIStackView()
+        column.axis = .vertical
+        column.spacing = rowGap
+        column.distribution = .fillEqually
+        column.alignment = .fill
+
+        let phoneSubs: [String: String] = [
+            "2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL",
+            "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ", "0": "+"
+        ]
+
+        func numericKey(_ digit: String, subtitle: String? = nil) -> UIButton {
+            let b = LianaPressButton(frame: .zero)
+            b.isExclusiveTouch = false
+            b.surface = .key
+            b.rounded = 8
+            b.accessibilityIdentifier = "numpad." + digit
+            b.accessibilityLabel = digit
+            b.accessibilityTraits.insert(.keyboardKey)
+            if let subtitle, !subtitle.isEmpty, !isLandscapeCompact {
+                let title = NSMutableAttributedString(
+                    string: digit + "\n",
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 22, weight: .regular),
+                        .foregroundColor: LianaTheme.text,
+                    ]
+                )
+                title.append(NSAttributedString(
+                    string: subtitle,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 9, weight: .medium),
+                        .foregroundColor: LianaTheme.secondary,
+                    ]
+                ))
+                let para = NSMutableParagraphStyle()
+                para.alignment = .center
+                para.lineSpacing = 0
+                title.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: title.length))
+                b.titleLabel?.numberOfLines = 2
+                b.setAttributedTitle(title, for: .normal)
+            } else {
+                b.setTitle(digit, for: .normal)
+                b.setTitleColor(LianaTheme.text, for: .normal)
+                b.titleLabel?.font = UIFont.systemFont(ofSize: isLandscapeCompact ? 20 : 24, weight: .regular)
+            }
+            b.addAction(UIAction { [weak self] _ in
+                if self?.hapticsEnabled == true, self?.keyboardArea?.isDispatchingSurfaceTap != true {
+                    self?.hapticLight.impactOccurred(intensity: 0.35)
+                }
+                self?.textDocumentProxy.insertText(digit)
+            }, for: .touchUpInside)
+            return b
+        }
+
+        let gridRows: [[String]]
+        if activeFieldMode == .phonePad && phonePadSymbols {
+            gridRows = [["+", "*", "#"], [",", ";", "("], [")", "-", " "]]
+        } else {
+            gridRows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
+        }
+
+        for rowDigits in gridRows {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = colGap
+            row.distribution = .fillEqually
+            row.heightAnchor.constraint(equalToConstant: keyH).isActive = true
+            for d in rowDigits {
+                let sub = (activeFieldMode == .phonePad && !phonePadSymbols) ? phoneSubs[d] : nil
+                row.addArrangedSubview(numericKey(d, subtitle: sub))
+            }
+            column.addArrangedSubview(row)
+        }
+
+        // 第 4 行：[左下功能/小数点/逃生口 | 0 | ⌫]
+        let bottomRow = UIStackView()
+        bottomRow.axis = .horizontal
+        bottomRow.spacing = colGap
+        bottomRow.distribution = .fillEqually
+        bottomRow.heightAnchor.constraint(equalToConstant: keyH).isActive = true
+
+        let bottomLeft: UIButton
+        switch activeFieldMode {
+        case .decimalPad:
+            bottomLeft = numericKey(".")
+        case .phonePad:
+            let sym = keyButton(phonePadSymbols ? "123" : "+*#") { [weak self] in
+                guard let self else { return }
+                self.phonePadSymbols.toggle()
+                self.rebuildKeyboardIfNeeded(animated: false)
+            }
+            (sym as? LianaPressButton)?.surface = .utility
+            sym.accessibilityIdentifier = "numpad.phoneSymbols"
+            sym.accessibilityLabel = phonePadSymbols ? "返回数字" : "电话符号"
+            bottomLeft = sym
+        default:
+            // 逃生口：兼容把含 X 的身份证号误标成 .numberPad 的应用
+            let escape = keyButton("中/ABC") { [weak self] in
+                guard let self else { return }
+                self.fieldOverrideStandard = true
+                self.syncFieldTraits()
+            }
+            (escape as? LianaPressButton)?.surface = .utility
+            escape.accessibilityIdentifier = "numpad.escape"
+            escape.accessibilityLabel = "切换到常规键盘"
+            bottomLeft = escape
+        }
+
+        let zeroKey = numericKey("0", subtitle: (activeFieldMode == .phonePad && !phonePadSymbols) ? "+" : nil)
+        let backspace = keyButton("⌫") { [weak self] in self?.onBackspace() }
+
+        bottomRow.addArrangedSubview(bottomLeft)
+        bottomRow.addArrangedSubview(zeroKey)
+        bottomRow.addArrangedSubview(backspace)
+        column.addArrangedSubview(bottomRow)
+
+        pinKeyboard(column, leading: bounds.leading, trailing: bounds.trailing)
+    }
+    private func openSymbolsPage() {
+        commitPending()
+        page = .symbols
+        rebuildKeyboardIfNeeded(animated: false)
     }
     private func basicFunctions(showsNumbers: Bool = true) -> UIStackView {
-        let row = UIStackView(); row.spacing = Self.rowSpacing; row.distribution = .fillEqually
+        let row = UIStackView(); row.spacing = Self.t9ColGap; row.distribution = .fillEqually
         var items: [(String, () -> Void)] = []
-        // 九键的数字 1 已经是页面键，不再需要独立的 123。
+        // 九键经典布局的数字 1 已经是页面键，不再需要独立的 123。
         if showsNumbers { items.append(("123", { [weak self] in self?.togglePage() })) }
-        items += [("🌐", {}), ("中", { [weak self] in self?.onModeToggle() }), ("空格", { [weak self] in self?.onSpace() }), ("⏎", { [weak self] in self?.onEnter() })]
+        if needsInputModeSwitchKey { items.append(("🌐", {})) }
+        items += [("中", { [weak self] in self?.onModeToggle() }), ("空格", { [weak self] in self?.onSpace() }), ("⏎", { [weak self] in self?.onEnter() })]
         for (text, action) in items {
             let key = keyButton(text, action: action); row.addArrangedSubview(key); if text == "中" { modeButton = key }
         }
@@ -2080,14 +3023,14 @@ extension KeyboardViewController {
     }
     private func assembleNineKey(_ layout: FoldLayout) {
         guard preferences.nineKeyLayout == .classic else {
-            assembleNineKeySidebar()
+            assembleNineKeySidebar(layout)
             return
         }
         resetKeyboardArea()
         let column = UIStackView(); column.axis = .vertical; column.spacing = Self.rowSpacing; column.distribution = .fillEqually
         let values = [["1 · 符号", "2 ABC", "3 DEF"],["4 GHI", "5 JKL", "6 MNO"],["7 PQRS", "8 TUV", "9 WXYZ"]]
         for titles in values {
-            let row = UIStackView(); row.spacing = Self.rowSpacing; row.distribution = .fillEqually
+            let row = UIStackView(); row.spacing = Self.t9ColGap; row.distribution = .fillEqually
             for title in titles {
                 let key = keyButton(title) { [weak self] in
                     guard let self else { return }
@@ -2115,23 +3058,110 @@ extension KeyboardViewController {
         }
         column.addArrangedSubview(basicFunctions(showsNumbers: false)); pinKeyboard(column)
     }
-    /// 九键 · 侧栏（默认）：中间标准 3x3，左右两列更窄。
-    /// 左列放符号（，。？！），右列放功能（⌫、⏎、清空），底行放切换（中／123／地球）、
-    /// 空格与工具。两列窄于主键，整组不超出键盘区，所有键高≥44pt。
-    private func assembleNineKeySidebar() {
+    /// 九键 · 侧栏（默认）：黄金 5 列宽比（393pt 下 64 | 79 | 79 | 79 | 64），
+    /// 横屏游戏自动套用安全区并封顶宽 ≤ 460pt、单键高 33pt（总高 ≤ 182pt）。
+    /// 左列双态（空闲标点 / 输入态竖向拼音选音轨），右列顶部 ⌫ + 重输 + 右下 2 行合一「确认/发送」，
+    /// 全面屏下自动隐藏冗余地球键，把底行释放给「符号 | 123 | 空格 | 中/英」。
+    private func assembleNineKeySidebar(_ layout: FoldLayout) {
         resetKeyboardArea()
-        let gap = Self.rowSpacing
-        let inner = max(0, view.bounds.width - 10)   // pinKeyboard 左右各 5pt
-        let sideWidth = min(52, max(44, (inner * 0.13).rounded()))
-        let column = UIStackView()
-        column.axis = .vertical; column.spacing = gap; column.distribution = .fillEqually; column.alignment = .fill
+        let rowGap = effectiveRowSpacing
+        let colGap = Self.t9ColGap
+        let keyH = effectiveKeyHeight
+        let hBounds = horizontalBounds(maxWidth: isLandscapeCompact ? Self.landscapeT9MaxWidth : nil, minInset: 4)
+        let inner = hBounds.width
+        let avail = max(0, inner - 4 * colGap)          // 4 条 5pt 列缝
+        let sideWidth = min(72, max(56, (avail * 0.175).rounded()))
+        let centerWidth = max(140, inner - 2 * sideWidth - 2 * colGap)
+
+        let grid = UIStackView()
+        grid.axis = .horizontal
+        grid.spacing = colGap
+        grid.alignment = .fill
+
+        // ---- 左列（Row 1–3 双态容器 + Row 4 符号/地球） ----
+        let leftCol = UIStackView()
+        leftCol.axis = .vertical
+        leftCol.spacing = rowGap
+        leftCol.alignment = .fill
+        leftCol.widthAnchor.constraint(equalToConstant: sideWidth).isActive = true
+
+        let leftTopBox = UIView()
+        leftTopBox.translatesAutoresizingMaskIntoConstraints = false
+        leftTopBox.heightAnchor.constraint(equalToConstant: 3 * keyH + 2 * rowGap).isActive = true
+
+        // 空闲态：高频中文标点（，。？！）
+        let punctRail = UIStackView(arrangedSubviews: [symbolKey("，"), symbolKey("。"), moreSymbolsKey()])
+        punctRail.axis = .vertical
+        punctRail.spacing = rowGap
+        punctRail.distribution = .fillEqually
+        punctRail.translatesAutoresizingMaskIntoConstraints = false
+        leftTopBox.addSubview(punctRail)
+        NSLayoutConstraint.activate([
+            punctRail.leadingAnchor.constraint(equalTo: leftTopBox.leadingAnchor),
+            punctRail.trailingAnchor.constraint(equalTo: leftTopBox.trailingAnchor),
+            punctRail.topAnchor.constraint(equalTo: leftTopBox.topAnchor),
+            punctRail.bottomAnchor.constraint(equalTo: leftTopBox.bottomAnchor),
+        ])
+        t9PunctuationRail = punctRail
+
+        // 输入态：竖向可滚动拼音选音轨（ni / mi / o / n / m）
+        let sylScroll = UIScrollView()
+        sylScroll.isHidden = true
+        sylScroll.showsVerticalScrollIndicator = false
+        sylScroll.contentInsetAdjustmentBehavior = .never
+        sylScroll.backgroundColor = LianaPalette.utility.withAlphaComponent(0.75)
+        sylScroll.layer.cornerCurve = .continuous
+        sylScroll.layer.cornerRadius = 8
+        sylScroll.accessibilityIdentifier = "t9.syllables"
+        sylScroll.translatesAutoresizingMaskIntoConstraints = false
+        leftTopBox.addSubview(sylScroll)
+        NSLayoutConstraint.activate([
+            sylScroll.leadingAnchor.constraint(equalTo: leftTopBox.leadingAnchor),
+            sylScroll.trailingAnchor.constraint(equalTo: leftTopBox.trailingAnchor),
+            sylScroll.topAnchor.constraint(equalTo: leftTopBox.topAnchor),
+            sylScroll.bottomAnchor.constraint(equalTo: leftTopBox.bottomAnchor),
+        ])
+        let sylStack = UIStackView()
+        sylStack.axis = .vertical
+        sylStack.spacing = 4
+        sylStack.alignment = .fill
+        sylStack.layoutMargins = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+        sylStack.isLayoutMarginsRelativeArrangement = true
+        sylStack.translatesAutoresizingMaskIntoConstraints = false
+        sylScroll.addSubview(sylStack)
+        NSLayoutConstraint.activate([
+            sylStack.leadingAnchor.constraint(equalTo: sylScroll.contentLayoutGuide.leadingAnchor),
+            sylStack.trailingAnchor.constraint(equalTo: sylScroll.contentLayoutGuide.trailingAnchor),
+            sylStack.topAnchor.constraint(equalTo: sylScroll.contentLayoutGuide.topAnchor),
+            sylStack.bottomAnchor.constraint(equalTo: sylScroll.contentLayoutGuide.bottomAnchor),
+            sylStack.widthAnchor.constraint(equalTo: sylScroll.frameLayoutGuide.widthAnchor),
+        ])
+        t9SyllableScroll = sylScroll
+        t9SyllableStack = sylStack
+
+        let leftBottom: UIButton
+        if needsInputModeSwitchKey {
+            leftBottom = keyButton("🌐") {}
+        } else {
+            leftBottom = keyButton("符号") { [weak self] in self?.openSymbolsPage() }
+            leftBottom.accessibilityLabel = "符号页"
+        }
+        leftBottom.heightAnchor.constraint(equalToConstant: keyH).isActive = true
+        leftCol.addArrangedSubview(leftTopBox)
+        leftCol.addArrangedSubview(leftBottom)
+
+        // ---- 中间 3 列（3x3 九宫格 + 底行 [123 | 空格 | 中]） ----
+        let centerCol = UIStackView()
+        centerCol.axis = .vertical
+        centerCol.spacing = rowGap
+        centerCol.alignment = .fill
         let values = [["1 · 符号", "2 ABC", "3 DEF"], ["4 GHI", "5 JKL", "6 MNO"], ["7 PQRS", "8 TUV", "9 WXYZ"]]
-        for (index, titles) in values.enumerated() {
-            let row = UIStackView(); row.spacing = gap; row.alignment = .fill
-            let left = index == 0 ? symbolKey("，") : (index == 1 ? symbolKey("。") : moreSymbolsKey())
-            left.widthAnchor.constraint(equalToConstant: sideWidth).isActive = true
-            row.addArrangedSubview(left)
-            var mains: [UIButton] = []
+        for titles in values {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = colGap
+            row.distribution = .fillEqually
+            row.heightAnchor.constraint(equalToConstant: keyH).isActive = true
             for title in titles {
                 let key = keyButton(title) { [weak self] in
                     guard let self else { return }
@@ -2145,35 +3175,61 @@ extension KeyboardViewController {
                 } else {
                     attachDigitGestures(to: key, title: title)
                 }
-                mains.append(key); row.addArrangedSubview(key)
+                row.addArrangedSubview(key)
             }
-            for key in mains.dropFirst() { key.widthAnchor.constraint(equalTo: mains[0].widthAnchor).isActive = true }
-            let right: UIButton
-            switch index {
-            case 0:
-                right = keyButton("⌫") { [weak self] in self?.onBackspace() }
-            case 1:
-                right = keyButton("⏎") { [weak self] in self?.onEnter() }
-            default:
-                right = clearAllKey()
-            }
-            right.widthAnchor.constraint(equalToConstant: sideWidth).isActive = true
-            row.addArrangedSubview(right)
-            column.addArrangedSubview(row)
+            centerCol.addArrangedSubview(row)
         }
-        // 底行与上面五列网格对齐：[中] 占左列、空格占中间三列、[🌐] 占右列。
-        // 左右两列等宽，整块键盘的基本对称由此成立。
-        let functions = UIStackView(); functions.spacing = gap; functions.alignment = .fill
-        let mode = keyButton("中") { [weak self] in self?.onModeToggle() }
-        modeButton = mode
+        let bottomMid = UIStackView()
+        bottomMid.axis = .horizontal
+        bottomMid.spacing = colGap
+        bottomMid.alignment = .fill
+        bottomMid.heightAnchor.constraint(equalToConstant: keyH).isActive = true
+        let auxWidth = max(44, min(54, (centerWidth * 0.21).rounded()))
+        let numbersKey = keyButton("123") { [weak self] in self?.togglePage() }
+        numbersKey.widthAnchor.constraint(equalToConstant: auxWidth).isActive = true
+        let spaceKey = keyButton("空格") { [weak self] in self?.onSpace() }
+        let modeKey = keyButton("中") { [weak self] in self?.onModeToggle() }
+        modeKey.widthAnchor.constraint(equalToConstant: auxWidth).isActive = true
+        modeButton = modeKey
         configureModeMenu()
-        let globe = keyButton("🌐") {}
-        let space = keyButton("空格") { [weak self] in self?.onSpace() }
-        for key in [mode, space, globe] { functions.addArrangedSubview(key) }
-        mode.widthAnchor.constraint(equalToConstant: sideWidth).isActive = true
-        globe.widthAnchor.constraint(equalToConstant: sideWidth).isActive = true
-        column.addArrangedSubview(functions)
-        pinKeyboard(column)
+        bottomMid.addArrangedSubview(numbersKey)
+        bottomMid.addArrangedSubview(spaceKey)
+        bottomMid.addArrangedSubview(modeKey)
+        centerCol.addArrangedSubview(bottomMid)
+
+        // ---- 右列（Row 1 ⌫ + Row 2 重输 + Row 3–4 两行合一确认/发送） ----
+        let rightCol = UIStackView()
+        rightCol.axis = .vertical
+        rightCol.spacing = rowGap
+        rightCol.alignment = .fill
+        rightCol.widthAnchor.constraint(equalToConstant: sideWidth).isActive = true
+
+        let backspace = keyButton("⌫") { [weak self] in self?.onBackspace() }
+        backspace.heightAnchor.constraint(equalToConstant: keyH).isActive = true
+
+        let reset = keyButton("重输") { [weak self] in self?.send(.clear) }
+        reset.accessibilityLabel = "重输当前编码"
+        reset.heightAnchor.constraint(equalToConstant: keyH).isActive = true
+        reset.isEnabled = !rawInput.isEmpty
+        t9ResetButton = reset
+
+        let confirm = keyButton("⏎") { [weak self] in self?.onEnter() }
+        confirm.tag = 0x79E7
+        confirm.setImage(nil, for: .normal)
+        confirm.setTitle(returnKeyTitle(), for: .normal)
+        confirm.titleLabel?.font = LianaPalette.font(16, weight: .semibold, maximum: 20)
+        confirm.heightAnchor.constraint(equalToConstant: 2 * keyH + rowGap).isActive = true
+
+        rightCol.addArrangedSubview(backspace)
+        rightCol.addArrangedSubview(reset)
+        rightCol.addArrangedSubview(confirm)
+
+        grid.addArrangedSubview(leftCol)
+        grid.addArrangedSubview(centerCol)
+        grid.addArrangedSubview(rightCol)
+        pinKeyboard(grid, leading: hBounds.leading, trailing: hBounds.trailing)
+        updateReturnKeyAppearance()
+        renderT9LeftRail()
     }
 
     /// 「清空」不能一点就抹掉整段输入：点按先弹确认，选「清空」才执行。
@@ -2231,7 +3287,7 @@ extension KeyboardViewController {
             }
             var visited = Set<String>()
             for p in glidePoints {
-                if let key = keyboardArea.hitTest(p, with: nil) as? UIButton,
+                if let key = keyboardArea.keyButton(at: p),
                    let title = key.title(for: .normal)?.lowercased(),
                    title.count == 1, let first = title.first, first.isASCII, first.isLetter {
                     visited.insert(title)
@@ -2240,7 +3296,7 @@ extension KeyboardViewController {
             guard traveled >= 72, visited.count >= 3 else { glidePoints = []; return }
             var centers: [String: CGPoint] = [:]
             func collect(_ view: UIView) {
-                if let key = view as? UIButton, let title = key.title(for: .normal)?.lowercased(), title.count == 1, title.first!.isASCII, title.first!.isLetter { centers[title] = key.convert(CGPoint(x:key.bounds.midX,y:key.bounds.midY),to:keyboardArea) }
+                if let key = view as? UIButton, let title = key.title(for: .normal)?.lowercased(), title.count == 1, let first = title.first, first.isASCII, first.isLetter { centers[title] = key.convert(CGPoint(x:key.bounds.midX,y:key.bounds.midY),to:keyboardArea) }
                 view.subviews.forEach(collect)
             }
             collect(keyboardArea); send(.glide(glidePoints, centers, english))
@@ -2255,9 +3311,8 @@ extension KeyboardViewController {
             if let section, section != panel.section { panel.select(section: section); return }
             featurePanel = nil; syncToolbarState(); LianaMotion.dismiss(panel); return
         }
-        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
-        devicePanel?.stop(); devicePanel?.removeFromSuperview(); devicePanel = nil
-        let panel = KeyboardToolsPanel(method: method, section: section ?? 0); featurePanel = panel; installPanel(panel)
+        dismissOverlayPanels()
+        let panel = KeyboardToolsPanel(method: method, section: section ?? 0, hasFullAccess: { [weak self] in self?.hasFullAccess ?? false }); featurePanel = panel; installPanel(panel)
         panel.onClose = { [weak self] in self?.toggleTools() }
         panel.onDevices = { [weak self] in self?.toggleDevices() }
         panel.onLayout = { [weak self] in self?.toggleAdjustments() }
@@ -2282,9 +3337,7 @@ extension KeyboardViewController {
         if let sheet = commandSheet {
             commandSheet = nil; syncToolbarState(); LianaMotion.dismiss(sheet); return
         }
-        featurePanel?.removeFromSuperview(); featurePanel = nil
-        adjustmentPanel?.removeFromSuperview(); adjustmentPanel = nil
-        devicePanel?.stop(); devicePanel?.removeFromSuperview(); devicePanel = nil
+        dismissOverlayPanels()
         let sheet = KeyboardCommandSheet(); commandSheet = sheet; installPanel(sheet)
         sheet.currentText = { [weak self] in self?.textDocumentProxy.documentContextBeforeInput }
         sheet.onClose = { [weak self] in self?.toggleCommands() }
@@ -2452,7 +3505,7 @@ extension KeyboardViewController {
                 counts[String(parts[0])] = max(counts[String(parts[0])] ?? 0, c)
             }
         }
-        var out = counts.keys.sorted().map { "\($0)\t\(counts[$0]!)" }
+        var out = counts.keys.sorted().compactMap { key in counts[key].map { "\(key)\t\($0)" } }
         out.append(contentsOf: extraLines)
         return out.isEmpty ? "" : out.joined(separator: "\n") + "\n"
     }

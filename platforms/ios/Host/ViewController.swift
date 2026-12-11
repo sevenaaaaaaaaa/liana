@@ -128,6 +128,11 @@ final class ViewController: UIViewController, UITextViewDelegate {
     func startVoiceFromKeyboard() {
         presentSheet(MobileToolsViewController(section: .voice))
     }
+
+    /// 键盘 L2 抽屉右上角设置按钮跳过来：直达主 App「键盘完整设置」页。
+    func openToolsFromKeyboard() {
+        presentSheet(KeyboardSettingsViewController())
+    }
     private func presentSheet(_ controller:UIViewController) {
         let navigation = UINavigationController(rootViewController:controller)
         navigation.sheetPresentationController?.detents = [.large()]; navigation.sheetPresentationController?.prefersGrabberVisible = true

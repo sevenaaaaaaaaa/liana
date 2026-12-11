@@ -136,12 +136,25 @@ impl EvolutionMemory {
         if self.cells.len() <= MAX_ENTRIES {
             return;
         }
-        let oldest = self
+        let overflow = self.cells.len() - MAX_ENTRIES;
+        if overflow == 1 {
+            if let Some(k) = self
+                .cells
+                .iter()
+                .min_by_key(|(_, c)| c.last)
+                .map(|(k, _)| k.clone())
+            {
+                self.cells.remove(&k);
+            }
+            return;
+        }
+        let mut by_age: Vec<((String, String), u64)> = self
             .cells
             .iter()
-            .min_by_key(|(_, c)| c.last)
-            .map(|(k, _)| k.clone());
-        if let Some(k) = oldest {
+            .map(|(k, c)| (k.clone(), c.last))
+            .collect();
+        by_age.sort_unstable_by_key(|(_, last)| *last);
+        for (k, _) in by_age.into_iter().take(overflow) {
             self.cells.remove(&k);
         }
     }
@@ -233,18 +246,20 @@ impl EvolutionMemory {
             ) else {
                 continue;
             };
-            if f[0].is_empty() || f[1].is_empty() {
+            if f[0].is_empty() || f[1].is_empty() || !v.is_finite() {
                 continue;
             }
             self.cells
                 .insert((f[0].to_string(), f[1].to_string()), Cell { v, n: cnt, last });
             n += 1;
         }
+        self.evict();
         n
     }
 
     pub fn forget_all(&mut self) {
         self.cells.clear();
+        self.cells.shrink_to_fit();
     }
 }
 

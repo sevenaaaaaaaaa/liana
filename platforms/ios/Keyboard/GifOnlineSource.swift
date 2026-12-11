@@ -29,42 +29,51 @@ enum TenorSearch {
         let description: String
     }
 
-    /// Tenor v2 search：返回 GIF 结果（按 relevance 排序）。
+    /// Tenor v2 search：返回 GIF 结果（按 relevance 排序）；回调统一在主线程触发。
     static func search(query: String, apiKey: String, completion: @escaping (Result<[GIFResult], Error>) -> Void) {
-        var comps = URLComponents(string: "https://\(apiHost)/v2/search")!
+        let finish: (Result<[GIFResult], Error>) -> Void = { result in
+            if Thread.isMainThread { completion(result) }
+            else { DispatchQueue.main.async { completion(result) } }
+        }
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty, var comps = URLComponents(string: "https://\(apiHost)/v2/search") else {
+            finish(.failure(TenorError.badURL)); return
+        }
         comps.queryItems = [
             URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "key", value: apiKey),
+            URLQueryItem(name: "key", value: trimmedKey),
             URLQueryItem(name: "limit", value: "12"),
-            URLQueryItem(name: "media_filter", value: "gif"),
+            URLQueryItem(name: "media_filter", value: "gif,tinygif"),
             URLQueryItem(name: "client_key", value: "liana_ios_keyboard"),
         ]
         guard let url = comps.url, validateURL(url) else {
-            completion(.failure(TenorError.badURL)); return
+            finish(.failure(TenorError.badURL)); return
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         let task = URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error { completion(.failure(error)); return }
+            if let error { finish(.failure(error)); return }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                completion(.failure(TenorError.http(http.statusCode))); return
+                finish(.failure(TenorError.http(http.statusCode))); return
             }
             guard let data,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let results = root["results"] as? [[String: Any]] else {
-                completion(.failure(TenorError.badResponse)); return
+                finish(.failure(TenorError.badResponse)); return
             }
             let gifs: [GIFResult] = results.compactMap { item in
                 guard let id = item["id"] as? String,
                       let media = item["media_formats"] as? [String: Any],
                       let tinygif = media["tinygif"] as? [String: Any],
                       let previewURL = tinygif["url"] as? String,
+                      let previewParsed = URL(string: previewURL), validateURL(previewParsed),
                       let gif = media["gif"] as? [String: Any],
-                      let gifURL = gif["url"] as? String else { return nil }
+                      let gifURL = gif["url"] as? String,
+                      let gifParsed = URL(string: gifURL), validateURL(gifParsed) else { return nil }
                 let desc = (item["content_description"] as? String) ?? (item["itemurl"] as? String) ?? ""
                 return GIFResult(id: id, previewURL: previewURL, gifURL: gifURL, description: desc)
             }
-            completion(.success(gifs))
+            finish(.success(gifs))
         }
         task.resume()
     }

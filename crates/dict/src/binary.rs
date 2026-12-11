@@ -42,12 +42,16 @@ pub fn write_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-pub fn read_str(b: &[u8], pos: &mut usize) -> Result<String, DictError> {
+pub fn read_str_slice<'a>(b: &'a [u8], pos: &mut usize) -> Result<&'a str, DictError> {
     let len = read_varint(b, pos)? as usize;
     let end = pos.checked_add(len).ok_or(DictError::Overflow)?;
     let slice = b.get(*pos..end).ok_or(DictError::Truncated)?;
     *pos = end;
-    String::from_utf8(slice.to_vec()).map_err(|_| DictError::InvalidUtf8)
+    std::str::from_utf8(slice).map_err(|_| DictError::InvalidUtf8)
+}
+
+pub fn read_str(b: &[u8], pos: &mut usize) -> Result<String, DictError> {
+    read_str_slice(b, pos).map(str::to_string)
 }
 
 #[cfg(test)]

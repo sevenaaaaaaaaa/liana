@@ -6,7 +6,6 @@ import AppKit
 import Foundation
 import CryptoKit
 import CommonCrypto
-import CommonCrypto
 
 /// 本地密码管理器兼容的核心纯逻辑（不依赖 UIKit，直接进 scripts/test-logic.sh 回归）。
 ///
@@ -75,10 +74,15 @@ enum VaultError: LocalizedError, Equatable {
 /// PBKDF2-HMAC-SHA256 + AES-GCM-256 加密/解密。
 enum VaultCrypto {
     static let defaultIterations = 100_000
+    static let minIterations = 10_000
+    static let maxIterations = 2_000_000
 
     static func deriveKey(passphrase: String, salt: Data, iterations: Int = defaultIterations) throws -> SymmetricKey {
         let trimmed = passphrase.trimmingCharacters(in: .newlines)
         guard !trimmed.isEmpty else { throw VaultError.emptyPassphrase }
+        guard iterations >= minIterations, iterations <= maxIterations else {
+            throw VaultError.wrongPassphraseOrCorrupted
+        }
         let passwordData = Data(trimmed.utf8)
         var derived = Data(count: 32)
         let status: Int32 = derived.withUnsafeMutableBytes { outBuf in
@@ -91,7 +95,7 @@ enum VaultCrypto {
                         saltBuf.bindMemory(to: UInt8.self).baseAddress,
                         salt.count,
                         CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                        UInt32(max(10_000, iterations)),
+                        UInt32(iterations),
                         outBuf.bindMemory(to: UInt8.self).baseAddress,
                         32
                     )
@@ -140,11 +144,12 @@ enum VaultImporter {
         guard data.count <= 10_000_000, let raw = String(data: data, encoding: .utf8) else {
             throw VaultError.unsupportedFormat
         }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw VaultError.emptyImport }
         let entries: [VaultEntry]
         if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
-            entries = try parseJSON(data)
+            entries = try parseJSON(Data(trimmed.utf8))
         } else {
             entries = try parseCSV(trimmed)
         }
@@ -349,11 +354,14 @@ struct VaultGrantEnvelope: Codable {
 #if os(iOS)
 enum VaultGrantBox {
     static func copyGrant(_ envelope: VaultGrantEnvelope) throws {
-        guard let data = try? JSONEncoder().encode(envelope),
-              let text = String(data: data, encoding: .utf8) else {
+        guard let data = try? JSONEncoder().encode(envelope) else {
             throw VaultError.keyDerivationFailed
         }
-        UIPasteboard.general.items = [[Self.pasteboardType: data, "public.utf8-plain-text": text]]
+        let expiry = Date(timeIntervalSince1970: max(Date().timeIntervalSince1970 + 15, envelope.expiresAt))
+        UIPasteboard.general.setItems(
+            [[Self.pasteboardType: data]],
+            options: [.localOnly: true, .expirationDate: expiry]
+        )
     }
 
     static func readGrant(now: TimeInterval = Date().timeIntervalSince1970) -> Result<VaultGrant, VaultError> {
@@ -364,7 +372,13 @@ enum VaultGrantBox {
               envelope.kind == VaultGrantEnvelope.kind, envelope.validate(now: now) else {
             return .failure(.wrongPassphraseOrCorrupted)
         }
-        return .success(VaultGrant(entries: envelope.entries, now: now, ttl: max(15, envelope.expiresAt - now)))
+        let remaining = envelope.expiresAt - now
+        guard remaining > 0 else { return .failure(.wrongPassphraseOrCorrupted) }
+        // 读取后立刻清空剪贴板里的授权载荷，防止二次泄露。
+        UIPasteboard.general.items = []
+        var grant = VaultGrant(entries: envelope.entries, now: now, ttl: remaining)
+        grant.expiresAt = envelope.expiresAt
+        return .success(grant)
     }
 
     static let pasteboardType = "dev.liana.keyboard.vaultgrant"

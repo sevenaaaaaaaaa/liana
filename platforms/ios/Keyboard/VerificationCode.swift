@@ -23,28 +23,24 @@ enum VerificationCodeExtractor {
 
     private static let patterns: [NSRegularExpression] = [
         // Google 风格：G-123456
-        force(#"G-([0-9]{4,8})"#),
+        #"G-([0-9]{4,8})"#,
         // 关键词在后：483920 是您的验证码 / 123456, code
-        force(#"(?<!\d)([0-9]{4,8})\s*(?:[，,。：:\s]*)(?:是您?的)?\s*(?:验证码|校验码|动态码|code|OTP)"#),
+        #"(?<!\d)([0-9]{4,8})\s*(?:[，,。：:\s]*)(?:是您?的)?\s*(?:验证码|校验码|动态码|code|OTP)"#,
         // 关键词在前：验证码 483920 / code: 123456 / OTP：998877
-        force(#"(?:验证码|校验码|动态码|code|OTP)\s*(?:[为是：:\s]|is)?\s*([0-9]{4,8})"#),
+        #"(?:验证码|校验码|动态码|code|OTP)\s*(?:[为是：:\s]|is)?\s*([0-9]{4,8})"#,
         // 兜底：独立 4-6 位数字组（前后不贴数字；7-8 位只认关键词邻接，避免撞订单号）
-        force(#"(?<!\d)([0-9]{4,6})(?!\d)"#),
-    ]
-
-    private static func force(_ pattern: String) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-    }
+        #"(?<!\d)([0-9]{4,6})(?!\d)"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
     private static func firstMatch(pattern: NSRegularExpression, in value: String) -> String? {
         let range = NSRange(value.startIndex..., in: value)
-        guard let result = pattern.firstMatch(in: value, options: [], range: range),
-              result.numberOfRanges > 1, result.range(at: 1).location != NSNotFound,
-              let swiftRange = Range(result.range(at: 1), in: value) else { return nil }
-        let candidate = String(value[swiftRange])
-        // 长数字串（手机号/订单号）与全重复串（0000/111111）不可信
-        guard candidate.count >= 4,
-              Set(candidate).count > 1 else { return nil }
-        return candidate
+        for result in pattern.matches(in: value, options: [], range: range) {
+            guard result.numberOfRanges > 1, result.range(at: 1).location != NSNotFound,
+                  let swiftRange = Range(result.range(at: 1), in: value) else { continue }
+            let candidate = String(value[swiftRange])
+            // 长数字串（手机号/订单号）与全重复串（0000/111111）不可信，跳过继续找后续匹配
+            if candidate.count >= 4, Set(candidate).count > 1 { return candidate }
+        }
+        return nil
     }
 }

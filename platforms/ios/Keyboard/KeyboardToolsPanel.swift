@@ -21,6 +21,8 @@ final class KeyboardToolsPanel: UIView {
     /// 表情分类浏览的当前分类（KaomojiCatalog 下标）。
     private var faceCategory = 0
     private let method: MobileInputMethod
+    private let hasFullAccess: () -> Bool
+    private var gifLoadGeneration = 0
 
     var section: Int { tabs.selectedSegmentIndex }
     /// 内容或计数变化后重建分类内容（不清空面板）。
@@ -34,8 +36,9 @@ final class KeyboardToolsPanel: UIView {
         LianaMotion.reveal(content)
     }
 
-    init(method: MobileInputMethod = .pinyin, section: Int = 0) {
+    init(method: MobileInputMethod = .pinyin, section: Int = 0, hasFullAccess: @escaping () -> Bool = { true }) {
         self.method = method
+        self.hasFullAccess = hasFullAccess
         super.init(frame: .zero)
         backgroundColor = LianaPalette.keyboard
         let back = LianaPressButton(frame: .zero)
@@ -157,21 +160,58 @@ final class KeyboardToolsPanel: UIView {
         try data.write(to: gifFolder.appendingPathComponent(UUID().uuidString + ".gif"), options: .atomic)
     }
     private func reloadGIFs() {
-        let files = ((try? FileManager.default.contentsOfDirectory(at: Self.gifFolder, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        if files.isEmpty {
-            content.addArrangedSubview(LianaUI.label("GIF 可在 App 中导入，接收后会出现在这里。", size: 12, muted: true)); return
-        }
-        for offset in stride(from: 0, to: min(files.count,12), by: 2) {
-            let cells = files[offset..<min(offset+2,files.count)].map { url -> UIView in
-                let key = button("复制 GIF", id: "gif.copy") { [weak self] in
-                    guard let data = try? Data(contentsOf: url) else { return }
-                    UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif"); self?.status("GIF 已复制，在支持图片的聊天框粘贴即可。")
+        gifLoadGeneration += 1
+        let gen = gifLoadGeneration
+        let container = LianaUI.vertical(spacing: 6)
+        content.addArrangedSubview(container)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak container] in
+            let files = ((try? FileManager.default.contentsOfDirectory(at: Self.gifFolder, includingPropertiesForKeys: nil)) ?? [])
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            let thumbs: [(URL, CGImage?)] = files.prefix(12).map { url in
+                let image: CGImage?
+                if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+                    image = CGImageSourceCreateThumbnailAtIndex(
+                        source, 0,
+                        [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 48] as CFDictionary
+                    )
+                } else {
+                    image = nil
                 }
-                if let source = CGImageSourceCreateWithURL(url as CFURL,nil),let image = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:48] as CFDictionary) { key.setImage(UIImage(cgImage:image),for:.normal) }
-                return key
+                return (url, image)
             }
-            content.addArrangedSubview(row(cells))
+            DispatchQueue.main.async {
+                guard let self, let container, self.gifLoadGeneration == gen else { return }
+                if thumbs.isEmpty {
+                    container.addArrangedSubview(LianaUI.label("GIF 可在 App 中导入，接收后会出现在这里。", size: 12, muted: true))
+                    return
+                }
+                for offset in stride(from: 0, to: thumbs.count, by: 2) {
+                    let cells = thumbs[offset..<min(offset + 2, thumbs.count)].map { (url, cgImage) -> UIView in
+                        let key = self.button("复制 GIF", id: "gif.copy") { [weak self] in
+                            guard let self else { return }
+                            guard self.hasFullAccess() else {
+                                self.status("需要在系统键盘设置里允许完全访问才能复制 GIF。")
+                                return
+                            }
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                guard let data = try? Data(contentsOf: url) else { return }
+                                DispatchQueue.main.async {
+                                    UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
+                                    self.status("GIF 已复制，在支持图片的聊天框粘贴即可。")
+                                }
+                            }
+                        }
+                        if let cgImage { key.setImage(UIImage(cgImage: cgImage), for: .normal) }
+                        return key
+                    }
+                    container.addArrangedSubview(self.row(cells))
+                }
+                container.addArrangedSubview(self.button("清空 GIF", icon: "trash", id: "gif.clear") { [weak self] in
+                    try? FileManager.default.removeItem(at: Self.gifFolder)
+                    self?.render()
+                    self?.status("本地 GIF 已清空。")
+                })
+            }
         }
-        content.addArrangedSubview(button("清空 GIF", icon: "trash", id:"gif.clear") { [weak self] in try? FileManager.default.removeItem(at:Self.gifFolder); self?.render(); self?.status("本地 GIF 已清空。") })
     }
 }

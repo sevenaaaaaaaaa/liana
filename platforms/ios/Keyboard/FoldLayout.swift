@@ -48,8 +48,9 @@ struct FoldLayout {
 
     func thirdRowGeometry(keyCount: Int) -> (keyWidth: CGFloat, sideWidth: CGFloat) {
         let count = CGFloat(max(1, keyCount))
-        let keyWidth = min(pitch, (clusterWidth - 88 - (count + 1) * gap) / count)
-        return (keyWidth, (clusterWidth - count * keyWidth - (count + 1) * gap) / 2)
+        let keyWidth = max(1, min(pitch, (clusterWidth - 88 - (count + 1) * gap) / count))
+        let sideWidth = max(1, (clusterWidth - count * keyWidth - (count + 1) * gap) / 2)
+        return (keyWidth, sideWidth)
     }
 
     /// - Parameters:
@@ -63,7 +64,7 @@ struct FoldLayout {
             let p = soloPitch(for: width, gap: gap)
             return FoldLayout(mode: .solo, pitch: p, gap: gap, margin: marginConst,
                               keyHeight: keyHeight,
-                              clusterWidth: width - 2 * marginConst, gutterWidth: 0)
+                              clusterWidth: max(0, width - 2 * marginConst), gutterWidth: 0)
         }
         let base = rememberedSoloPitch ?? 44
         let pitch = min(max(base * 1.10, minPitch), maxSplitPitch)
@@ -75,7 +76,7 @@ struct FoldLayout {
 
     /// 布局签名：只有它变化才重建视图（避免逐帧重排）。
     var signature: String {
-        "\(mode.rawValue)-\(pitch)-\(clusterWidth)-\(keyHeight)"
+        "\(mode.rawValue)-\(pitch)-\(gap)-\(clusterWidth)-\(gutterWidth)-\(keyHeight)"
     }
 }
 

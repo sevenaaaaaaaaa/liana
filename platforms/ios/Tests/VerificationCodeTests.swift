@@ -20,6 +20,7 @@ struct VerificationCodeTests {
         precondition(VerificationCodeExtractor.extract(from: "订单号1234567890已发货") == nil, "长订单号不应命中")
         precondition(VerificationCodeExtractor.extract(from: "13812345678") == nil, "手机号不应命中")
         precondition(VerificationCodeExtractor.extract(from: "验证码 000000") == nil, "全重复数字不可信")
+        precondition(VerificationCodeExtractor.extract(from: "尾号 0000，本次动态码 592814") == "592814", "前段全重复数字不应遮挡后段真实验证码")
         precondition(VerificationCodeExtractor.extract(from: "") == nil, "空文本不命中")
 
         print("验证码提取：关键词邻接 / G- 前缀 / 独立数字组 / 手机号订单号不误报 全部通过")

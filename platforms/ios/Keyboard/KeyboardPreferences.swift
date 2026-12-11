@@ -35,6 +35,128 @@ enum KeyboardSymbols {
     }
 }
 
+/// 可固定到 L1 顶栏的快捷入口（支持在键盘内自由添加、移除、拖拽改序）。
+enum ToolbarEntryID: String, Codable, CaseIterable, Equatable {
+    case emoji
+    case clipboard
+    case voice
+    case phrases
+    case translate
+    case fileTransfer
+    case handwriting
+    case layoutSwitch
+    case traditional
+    case oneHanded
+    case commands
+    case settings
+
+    static let maxPinned = 6
+    static let defaultPinned: [ToolbarEntryID] = [.emoji, .clipboard, .voice, .phrases, .translate]
+
+    var symbol: String {
+        switch self {
+        case .emoji: return "face.smiling"
+        case .clipboard: return "doc.on.clipboard"
+        case .voice: return "waveform"
+        case .phrases: return "text.quote"
+        case .translate: return "character.bubble"
+        case .fileTransfer: return "tray.and.arrow.down"
+        case .handwriting: return "pencil.and.scribble"
+        case .layoutSwitch: return "square.grid.3x3"
+        case .traditional: return "character"
+        case .oneHanded: return "hand.raised"
+        case .commands: return "square.grid.2x2"
+        case .settings: return "slider.horizontal.3"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .emoji: return "表情"
+        case .clipboard: return "剪贴板"
+        case .voice: return "语音"
+        case .phrases: return "常用语"
+        case .translate: return "翻译"
+        case .fileTransfer: return "隔空传"
+        case .handwriting: return "手写"
+        case .layoutSwitch: return "键盘"
+        case .traditional: return "简繁"
+        case .oneHanded: return "单手"
+        case .commands: return "命令台"
+        case .settings: return "布局"
+        }
+    }
+
+    var accessibilityID: String {
+        switch self {
+        case .emoji: return "faces.open"
+        case .clipboard: return "clip.open"
+        case .voice: return "devices.open"
+        case .phrases: return "phrases.open"
+        case .translate: return "translate.toggle"
+        case .fileTransfer: return "file.open"
+        case .handwriting: return "handwriting.open"
+        case .layoutSwitch: return "method.open"
+        case .traditional: return "traditional.toggle"
+        case .oneHanded: return "onehanded.toggle"
+        case .commands: return "tools.open"
+        case .settings: return "layout.settings"
+        }
+    }
+
+    static func sanitize(_ items: [ToolbarEntryID]) -> [ToolbarEntryID] {
+        var seen = Set<ToolbarEntryID>()
+        var out: [ToolbarEntryID] = []
+        for item in items where seen.insert(item).inserted {
+            out.append(item)
+            if out.count >= maxPinned { break }
+        }
+        return out
+    }
+}
+
+/// 纯逻辑：顶栏快捷入口增删改序状态机（零 UIKit 依赖，可独立单测）。
+struct ToolbarOrderEditor: Equatable {
+    private(set) var pinned: [ToolbarEntryID]
+
+    init(pinned: [ToolbarEntryID] = ToolbarEntryID.defaultPinned) {
+        self.pinned = ToolbarEntryID.sanitize(pinned)
+    }
+
+    var available: [ToolbarEntryID] {
+        let set = Set(pinned)
+        return ToolbarEntryID.allCases.filter { !set.contains($0) }
+    }
+
+    @discardableResult
+    mutating func add(_ item: ToolbarEntryID) -> Bool {
+        guard !pinned.contains(item), pinned.count < ToolbarEntryID.maxPinned else { return false }
+        pinned.append(item)
+        return true
+    }
+
+    @discardableResult
+    mutating func remove(_ item: ToolbarEntryID) -> Bool {
+        guard let idx = pinned.firstIndex(of: item) else { return false }
+        pinned.remove(at: idx)
+        return true
+    }
+
+    @discardableResult
+    mutating func move(from source: Int, to destination: Int) -> Bool {
+        guard pinned.indices.contains(source), pinned.indices.contains(destination), source != destination else {
+            return false
+        }
+        let item = pinned.remove(at: source)
+        pinned.insert(item, at: destination)
+        return true
+    }
+
+    mutating func resetDefault() {
+        pinned = ToolbarEntryID.defaultPinned
+    }
+}
+
 /// Values stay in the keyboard's own sandbox; ordinary typing needs no shared group.
 struct KeyboardPreferences: Codable, Equatable {
     var keyHeight: Double = 46
@@ -49,11 +171,16 @@ struct KeyboardPreferences: Codable, Equatable {
     var gestureHold: Double = KeyboardGestureDefaults.hold
     /// 符号页的三行字符。旧版本没有这个字段，解码时回到默认三行。
     var symbolRows: [String] = KeyboardSymbols.defaultRows
+    /// 输入框内联拼音（UITextDocumentProxy.setMarkedText）。
+    /// 关闭后降级为键盘顶栏左侧紧凑拼音胶囊，兼容不支持 markedText 的游戏/自定义输入框。
+    var inlineMarkedText: Bool = true
+    /// L1 顶栏固定快捷入口（0–6 个，可自由增删和调整顺序）。
+    var toolbarEntries: [ToolbarEntryID] = ToolbarEntryID.defaultPinned
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case keyHeight, width, alignment, candidateFont, bottomPadding, entryPosition, nineKeyLayout, gestureHold, symbolRows
+        case keyHeight, width, alignment, candidateFont, bottomPadding, entryPosition, nineKeyLayout, gestureHold, symbolRows, inlineMarkedText, toolbarEntries
     }
 
     // 手写 init(from:)：新增字段只做 decodeIfPresent，旧快照仍能恢复其余手感设置。
@@ -68,6 +195,8 @@ struct KeyboardPreferences: Codable, Equatable {
         nineKeyLayout = try values.decodeIfPresent(NineKeyLayout.self, forKey: .nineKeyLayout) ?? .sidebar
         gestureHold = try values.decodeIfPresent(Double.self, forKey: .gestureHold) ?? KeyboardGestureDefaults.hold
         symbolRows = KeyboardSymbols.sanitize(try values.decodeIfPresent([String].self, forKey: .symbolRows) ?? KeyboardSymbols.defaultRows)
+        inlineMarkedText = try values.decodeIfPresent(Bool.self, forKey: .inlineMarkedText) ?? true
+        toolbarEntries = ToolbarEntryID.sanitize(try values.decodeIfPresent([ToolbarEntryID].self, forKey: .toolbarEntries) ?? ToolbarEntryID.defaultPinned)
     }
 
     mutating func normalize() {
@@ -79,6 +208,7 @@ struct KeyboardPreferences: Codable, Equatable {
         entryPosition = Self.clamp(entryPosition, 0...1, fallback: 1)
         gestureHold = Self.clamp(gestureHold, 0.5...2, fallback: KeyboardGestureDefaults.hold)
         symbolRows = KeyboardSymbols.sanitize(symbolRows)
+        toolbarEntries = ToolbarEntryID.sanitize(toolbarEntries)
     }
 
     private static func clamp(_ value: Double, _ range: ClosedRange<Double>, fallback: Double) -> Double {

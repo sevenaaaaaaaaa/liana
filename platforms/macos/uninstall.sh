@@ -27,7 +27,7 @@ for arg in "$@"; do
             echo "  --purge 全部删除（彻底清除）"
             exit 0
             ;;
-        *) echo "未知参数: $arg（可用 --purge / --help）" >&2; exit 2 ;;
+        *) echo "未知参数: ${arg}（可用 --purge / --help）" >&2; exit 2 ;;
     esac
 done
 
@@ -61,10 +61,10 @@ if [[ "$PURGE" == "1" ]]; then
     defaults delete "$LEGACY_BUNDLE_ID" 2>/dev/null || true
     security delete-generic-password -s "$KEYCHAIN_SERVICE" -a userdata-key >/dev/null 2>&1 || true
     rm -rf "$DATA_DIR" "$LEGACY_DATA_DIR"
-    echo "已彻底删除：本地数据、偏好、钥匙串密钥（$DATA_DIR）"
+    echo "已彻底删除：本地数据、偏好、钥匙串密钥（${DATA_DIR}）"
 else
-    echo "已保留：本地数据（$DATA_DIR）、偏好（桌宠/词库设置）、钥匙串密钥"
+    echo "已保留：本地数据（${DATA_DIR}）、偏好（桌宠/词库设置）、钥匙串密钥"
     echo "想连数据一起清除，重跑加 --purge"
 fi
 
-echo "已卸载 $APP（$BUNDLE_ID）。注销或重启后系统输入法列表会刷新。"
+echo "已卸载 ${APP}（${BUNDLE_ID}）。注销或重启后系统输入法列表会刷新。"

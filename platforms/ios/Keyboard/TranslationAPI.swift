@@ -69,7 +69,7 @@ struct TranslationConfig: Codable, Equatable {
     func unusableReason(hasKey: Bool) -> String? {
         if !enabled { return "云端翻译未开启" }
         if !hasKey { return "还没有 API Key：先在面板里从剪贴板导入配置" }
-        guard let endpoint else { return "服务地址不合法" }
+        guard let endpoint, let host = endpoint.host, !host.isEmpty else { return "服务地址不合法" }
         guard endpoint.scheme == "https" else { return "服务地址必须是 https" }
         if !isDeepl, model.trimmingCharacters(in: .whitespaces).isEmpty { return "模型名为空" }
         return nil
@@ -243,11 +243,16 @@ final class CloudTranslator {
     private(set) var lastErrorText: String?
 
     init(session: URLSession = .shared) { self.session = session }
+    deinit { task?.cancel() }
 
     func cancel() { task?.cancel(); task = nil; generation += 1 }
 
+    private func cacheKey(text: String, config: TranslationConfig) -> String {
+        "\(config.provider)|\(config.trimmedBaseURL)|\(config.model)|\(config.target)|\(text)"
+    }
+
     func cachedText(text: String, config: TranslationConfig) -> String? {
-        cache["\(config.provider)|\(config.target)|\(text)"]
+        cache[cacheKey(text: text, config: config)]
     }
 
     func translate(text: String, config: TranslationConfig, apiKey: String,
@@ -258,8 +263,8 @@ final class CloudTranslator {
     func translate(text: String, config: TranslationConfig, apiKey: String, draft: String?,
                    completion: @escaping (Result<String, Error>) -> Void) {
         cancel()
-        let cacheKey = "\(config.provider)|\(config.target)|\(text)"
-        if let hit = cache[cacheKey] {
+        let key = cacheKey(text: text, config: config)
+        if let hit = cache[key] {
             lastErrorText = nil
             DispatchQueue.main.async { completion(.success(hit)) }
             return
@@ -269,8 +274,10 @@ final class CloudTranslator {
         let body: Data?
         if config.isDeepl { body = TranslationWire.deeplRequestBody(text: text, target: config.target) }
         else { body = TranslationWire.requestBody(text: text, target: config.target, model: config.model, draft: draft, provider: config.provider) }
-        guard let endpoint = config.endpoint, let body else {
-            completion(.failure(NSError(domain: "liana.translation", code: 1, userInfo: [NSLocalizedDescriptionKey: "配置或文本不可用"])))
+        guard let endpoint = config.endpoint, let host = endpoint.host, !host.isEmpty, let body else {
+            let err = NSError(domain: "liana.translation", code: 1, userInfo: [NSLocalizedDescriptionKey: "配置或文本不可用"])
+            lastErrorText = err.localizedDescription
+            DispatchQueue.main.async { completion(.failure(err)) }
             return
         }
         var request = URLRequest(url: endpoint)
@@ -280,25 +287,26 @@ final class CloudTranslator {
         if config.isDeepl { request.setValue("DeepL-Auth-Key \(apiKey)", forHTTPHeaderField: "Authorization") }
         else { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         request.httpBody = body
+        let provider = config.provider
         task = session.dataTask(with: request) { [weak self] data, response, error in
-            guard let self, current == self.generation else { return }
             let result: Result<String, Error>
             if let error {
                 result = .failure(error)
             } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 result = .failure(NSError(domain: "liana.translation", code: http.statusCode,
                                           userInfo: [NSLocalizedDescriptionKey: "服务返回 \(http.statusCode)"]))
-            } else if let data, let text = TranslationWire.parse(provider: config.provider, data: data) {
+            } else if let data, let text = TranslationWire.parse(provider: provider, data: data) {
                 result = .success(text)
             } else {
                 result = .failure(NSError(domain: "liana.translation", code: 2, userInfo: [NSLocalizedDescriptionKey: "译文为空"]))
             }
             DispatchQueue.main.async {
+                guard let self, current == self.generation else { return }
                 switch result {
                 case .success(let value):
                     self.lastErrorText = nil
                     if self.cache.count >= self.cacheLimit { self.cache.removeAll(keepingCapacity: true) }
-                    self.cache[cacheKey] = value
+                    self.cache[key] = value
                 case .failure(let error):
                     self.lastErrorText = error.localizedDescription
                 }

@@ -17,14 +17,19 @@ final class ClipboardPanel: UIView {
     /// 「翻译这段话」按下后的实际动作（创建按钮后回填，避免闭包自引用）。
     private var onTranslateTap: (() -> Void)?
 
+    private let hasFullAccess: () -> Bool
     private let preview = UILabel()
     private let translationResult = UILabel()
     private var translationCard: UIView?
     private var translateButton: LianaPressButton?
     private var insertTranslationButton: LianaPressButton?
+    private var codeButton: LianaPressButton?
+    private var detectedCode: String?
+    private var cachedText: String = ""
     private var translatedText: String = ""
 
-    init() {
+    init(hasFullAccess: @escaping () -> Bool = { true }) {
+        self.hasFullAccess = hasFullAccess
         super.init(frame: .zero)
         backgroundColor = LianaPalette.keyboard
 
@@ -43,10 +48,19 @@ final class ClipboardPanel: UIView {
         preview.textColor = LianaPalette.ink
         let previewCard = LianaUI.card([preview], spacing: 4)
         previewCard.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(previewCard)
+
+        let codeButton = LianaUI.button("插入验证码", icon: "shield.lefthalf.filled", role: .primary, id: "clip.code") { [weak self] in
+            guard let self, let code = self.detectedCode else { return }
+            self.onInsert?(code)
+        }
+        codeButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        codeButton.isHidden = true
+        self.codeButton = codeButton
 
         let insert = LianaUI.button("插入剪贴板内容", icon: "arrow.down.doc", role: .primary, id: "clip.insert") { [weak self] in
-            guard let self, let text = UIPasteboard.general.string, !text.isEmpty else { return }
+            guard let self else { return }
+            let text = self.cachedText.isEmpty ? (self.hasFullAccess() ? (UIPasteboard.general.string ?? "") : "") : self.cachedText
+            guard !text.isEmpty else { return }
             self.onInsert?(text)
         }
         // 多语言 P1：剪贴板文字 → 翻译（本地立即出，云端润色若开启则异步增强）
@@ -63,15 +77,17 @@ final class ClipboardPanel: UIView {
         translationResult.lineBreakMode = .byTruncatingTail
         translationResult.font = LianaPalette.font(14)
         translationResult.textColor = LianaPalette.ink
-        translationCard = LianaUI.card([translationResult], spacing: 4)
-        translationCard?.isHidden = true
+        let card = LianaUI.card([translationResult], spacing: 4)
+        card.isHidden = true
+        translationCard = card
         self.translateButton = translateButton
         self.insertTranslationButton = insertTranslationButton
         onTranslateTap = { [weak self, weak translateButton] in
-            guard let self, let translateButton else { return }
-            guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+            guard let self, let translateButton, let onTranslate = self.onTranslate else { return }
+            let text = self.cachedText.isEmpty ? (self.hasFullAccess() ? (UIPasteboard.general.string ?? "") : "") : self.cachedText
+            guard !text.isEmpty else { return }
             translateButton.isEnabled = false
-            self.onTranslate?(String(text.prefix(200))) { [weak self, weak translateButton] result in
+            onTranslate(String(text.prefix(200))) { [weak self, weak translateButton] result in
                 translateButton?.isEnabled = true
                 self?.setTranslationResult(result)
             }
@@ -85,28 +101,30 @@ final class ClipboardPanel: UIView {
         actions.distribution = .fillEqually
         let note = LianaUI.label("跨设备收发走同一局域网；首次先在 App 配对 Mac。", size: 12, muted: true)
 
-        // 验证码置顶：剪贴板里是一次性验证码时，第一格就是它，一键插入
-        var stackViews: [UIView] = [previewCard]
-        if let code = VerificationCodeExtractor.extract(from: UIPasteboard.general.string ?? "") {
-            let codeButton = LianaUI.button("插入验证码 \(code)", icon: "shield.lefthalf.filled", role: .primary, id: "clip.code") { [weak self] in
-                self?.onInsert?(code)
-            }
-            codeButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
-            stackViews.append(codeButton)
-        }
-        stackViews.append(contentsOf: [insert, translationCard ?? UIView(), insertTranslationButton ?? UIView(), translateButton ?? UIView(), actions, note])
-
-        let stack = LianaUI.vertical(stackViews, spacing: 10)
+        let stack = LianaUI.vertical([previewCard, codeButton, insert, card, insertTranslationButton, translateButton, actions, note], spacing: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+
+        let scroll = UIScrollView()
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.showsVerticalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        addSubview(scroll)
+
         NSLayoutConstraint.activate([
             head.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             head.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             head.topAnchor.constraint(equalTo: topAnchor),
             head.heightAnchor.constraint(equalToConstant: 44),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            stack.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 4),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -12),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -24),
         ])
         refresh()
     }
@@ -115,12 +133,31 @@ final class ClipboardPanel: UIView {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        refresh()
+        // 外观切换只更新色彩，不重复读系统剪贴板（避免 iOS 16+ 反复弹出粘贴权限提示）。
+        preview.textColor = cachedText.isEmpty ? LianaPalette.muted : LianaPalette.ink
     }
 
     /// 每次出现都重读剪贴板：面板外的复制要能看到。
     func refresh() {
-        let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard hasFullAccess() else {
+            cachedText = ""
+            detectedCode = nil
+            codeButton?.isHidden = true
+            preview.text = "需要在「设置 → 通用 → 键盘 → 松萝键盘」允许完全访问，才能读取系统剪贴板。"
+            preview.textColor = LianaPalette.muted
+            return
+        }
+        let raw = UIPasteboard.general.string ?? ""
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        cachedText = raw
+        if let code = VerificationCodeExtractor.extract(from: raw) {
+            detectedCode = code
+            codeButton?.setTitle("插入验证码 \(code)", for: .normal)
+            codeButton?.isHidden = false
+        } else {
+            detectedCode = nil
+            codeButton?.isHidden = true
+        }
         if text.isEmpty {
             preview.text = "剪贴板是空的。在别处复制一段文字，回来点「插入」。"
             preview.textColor = LianaPalette.muted

@@ -28,7 +28,7 @@ LM="$(src base.lm || true)"
 PEER="$(src liana-peer || true)"
 
 for f in "$SO" "$PY" "$ENGINE" "$XML"; do
-    [[ -f "$f" ]] || { echo "缺少构建产物: $f（先在仓库里跑 ./build.sh --local）" >&2; exit 1; }
+    [[ -f "$f" ]] || { echo "缺少构建产物: ${f}（先在仓库里跑 ./build.sh --local）" >&2; exit 1; }
 done
 
 # 依赖预检：ibus-liana 是 Python 脚本，硬依赖 PyGObject 与 IBus 1.0 typelib。
@@ -95,7 +95,7 @@ fi
 if grep -q "<exec>$ENGINE_BIN</exec>" "$COMPONENT_DIR/liana.xml" 2>/dev/null; then
     echo "✓ 组件声明指向真实路径"
 else
-    echo "✗ 组件声明的 exec 路径不对（应为 $ENGINE_BIN）"
+    echo "✗ 组件声明的 exec 路径不对（应为 ${ENGINE_BIN}）"
     ok=0
 fi
 [[ -f "$HOME/.local/share/liana/base.ifd" ]] && echo "✓ 用户词典: $HOME/.local/share/liana/base.ifd"

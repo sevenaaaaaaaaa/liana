@@ -44,6 +44,15 @@ struct VaultCoreTests {
         let sealed2 = try! VaultCrypto.seal(entries, passphrase: "主密码123")
         precondition(sealed != sealed2, "随机盐应使两次加密密文不同")
 
+        // 畸形超高 iterations 信封必须安全拒绝，不能溢出崩掉或卡死线程
+        let crafted = VaultEnvelope(version: 1, iterations: Int(UInt32.max) + 100, salt: Data(repeating: 1, count: 16), sealed: Data(repeating: 2, count: 32))
+        if let craftedData = try? JSONEncoder().encode(crafted) {
+            do {
+                _ = try VaultCrypto.open(craftedData, passphrase: "主密码123")
+                precondition(false, "越界 iterations 应抛错")
+            } catch {}
+        }
+
         // 授权信封：TTL 钳制与校验
         let envelope = VaultGrantEnvelope(entries: entries, now: 1000, ttl: 120)
         precondition(envelope.expiresAt == 1120, "TTL 120 秒")

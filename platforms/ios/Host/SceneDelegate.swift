@@ -30,6 +30,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 }
                 continue
             }
+            if url.scheme == "liana", url.host == "settings" {
+                DispatchQueue.main.async { [weak self] in
+                    guard let controller = self?.window?.rootViewController as? ViewController else { return }
+                    controller.openToolsFromKeyboard()
+                }
+                continue
+            }
             if url.isFileURL { pendingDocument = url }
         }
         if scene.activationState == .foregroundActive { deliverPendingDocument() }

@@ -17,7 +17,7 @@ final class ColorwayGalleryViewController: UIViewController {
         stack.addArrangedSubview(LianaUI.label("十套配色", size: 24, weight: .semibold))
         stack.addArrangedSubview(LianaUI.label("每套都配了浅色与深色两版，跟随系统外观切换。正文对背景 ≥ 7:1，次要文字 ≥ 4.5:1。", size: 13, muted: true))
         stack.addArrangedSubview(list)
-        stack.addArrangedSubview(LianaUI.label("键盘里的「布局与手感 → 配色」才是真正生效的地方；这里只用来试看。", size: 12, muted: true))
+        stack.addArrangedSubview(LianaUI.label("选中任意配色即自动同步到键盘，切回输入框立即生效。", size: 12, muted: true))
         render()
     }
 
@@ -59,7 +59,13 @@ final class ColorwayGalleryViewController: UIViewController {
 
     @objc private func pick(_ gesture: UITapGestureRecognizer) {
         guard let index = gesture.view?.tag, LianaColorway.allCases.indices.contains(index) else { return }
-        LianaPalette.colorway = LianaColorway.allCases[index]
+        let chosen = LianaColorway.allCases[index]
+        LianaPalette.colorway = chosen
+        var mirror = KeyboardConfigSync.loadHostMirror()
+        mirror.colorway = chosen.rawValue
+        mirror.updatedAt = Date().timeIntervalSinceReferenceDate
+        KeyboardConfigSync.saveHostMirror(mirror)
+        KeyboardConfigSync.publish(KeyboardConfigSnapshot(updatedAt: mirror.updatedAt, colorway: chosen.rawValue))
         view.backgroundColor = LianaPalette.background
         render()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()

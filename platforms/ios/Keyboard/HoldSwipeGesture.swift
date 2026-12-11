@@ -109,8 +109,11 @@ final class HoldSwipeGestureRecognizer: UIGestureRecognizer {
     var onFire: ((HoldSwipeDirection) -> Void)?
     private var armed = false
     private var fired = false
+    var isArmed: Bool { armed }
+    var hasFired: Bool { fired }
     private var startTime: TimeInterval = 0
     private var startPoint: CGPoint = .zero
+    private var activeTouch: UITouch?
     private var holdTimer: Timer?
 
     init(policy: HoldSwipePolicy = HoldSwipePolicy()) {
@@ -124,12 +127,14 @@ final class HoldSwipeGestureRecognizer: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        begin(at: touches.first?.location(in: view) ?? .zero)
+        guard activeTouch == nil, let touch = touches.first else { return }
+        activeTouch = touch
+        begin(at: touch.location(in: view))
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        guard let touch = touches.first else { return }
+        guard let touch = activeTouch, touches.contains(touch) else { return }
         let point = touch.location(in: view)
         update(elapsed: CACurrentMediaTime() - startTime,
                translation: CGPoint(x: point.x - startPoint.x, y: point.y - startPoint.y),
@@ -138,18 +143,26 @@ final class HoldSwipeGestureRecognizer: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        activeTouch = nil
+        let wasFired = fired
         finish()
+        if !wasFired, state == .possible { state = .failed }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        activeTouch = nil
         cancel()
+        state = state == .possible ? .failed : .cancelled
     }
 
     override func reset() {
         super.reset()
         holdTimer?.invalidate()
         holdTimer = nil
+        activeTouch = nil
         armed = false
         fired = false
     }

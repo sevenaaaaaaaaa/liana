@@ -17,7 +17,15 @@ final class HandwritingPanel: UIView {
     func undo() { if !strokes.isEmpty { strokes.removeLast() }; setNeedsDisplay(); recognize() }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { current = touches.first.map { [$0.location(in: self)] } ?? [] }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let touch = touches.first { current += (event?.coalescedTouches(for: touch) ?? [touch]).map { $0.location(in: self) } }
+        if let touch = touches.first {
+            // ProMotion 240Hz 采样降密并封顶，防止单笔点数突破识别器 2000 点上限。
+            for sample in (event?.coalescedTouches(for: touch) ?? [touch]) {
+                guard current.count < 512 else { break }
+                let pt = sample.location(in: self)
+                if let last = current.last, hypot(pt.x - last.x, pt.y - last.y) < 2.0 { continue }
+                current.append(pt)
+            }
+        }
         setNeedsDisplay()
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {

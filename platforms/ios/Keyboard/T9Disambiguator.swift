@@ -27,8 +27,9 @@ enum T9Disambiguator {
             byReading[word.reading, default: []].append(word)
         }
         return order
-            .map { reading in
-                let members = byReading[reading]!.sorted {
+            .compactMap { reading -> (String, [Word])? in
+                guard let list = byReading[reading] else { return nil }
+                let members = list.sorted {
                     $0.learned != $1.learned ? $0.learned > $1.learned : $0.frequency > $1.frequency
                 }
                 return (reading, members)
@@ -48,17 +49,17 @@ enum T9Disambiguator {
         var output: [Word] = []
         var seen = Set<String>()
         var depth = 0
-        outer: while true {
-            var progressed = false
-            for group in groups where depth < group.words.count && depth < perReading {
+        outer: while depth < perReading {
+            var hasMore = false
+            for group in groups where depth < group.words.count {
+                hasMore = true
                 let word = group.words[depth]
                 if seen.insert(word.text).inserted {
                     output.append(word)
-                    progressed = true
                     if output.count >= maxReadings * perReading { break outer }
                 }
             }
-            guard progressed else { break }
+            guard hasMore else { break }
             depth += 1
         }
         return output

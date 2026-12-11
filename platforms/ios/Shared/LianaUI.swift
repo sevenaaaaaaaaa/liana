@@ -5,10 +5,19 @@ enum LianaPalette {
     /// 主题存在本进程的 UserDefaults：键盘与宿主各自一份。
     /// 键盘外观在键盘里调（那里才看得见结果），宿主里的切换只影响预览。
     static let themeKey = "liana.theme"
+    private static var cachedColorway: LianaColorway?
 
     static var colorway: LianaColorway {
-        get { LianaColorway(rawValue: UserDefaults.standard.string(forKey: themeKey) ?? "") ?? .mist }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: themeKey) }
+        get {
+            if let cachedColorway { return cachedColorway }
+            let value = LianaColorway(rawValue: UserDefaults.standard.string(forKey: themeKey) ?? "") ?? .mist
+            cachedColorway = value
+            return value
+        }
+        set {
+            cachedColorway = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: themeKey)
+        }
     }
 
     private static func color(_ role: LianaColorway.Role) -> UIColor {
@@ -56,6 +65,7 @@ class LianaPressButton: UIButton {
     var rounded: CGFloat = 10 { didSet { layer.cornerRadius = rounded } }
     override var isHighlighted: Bool {
         didSet {
+            guard oldValue != isHighlighted else { return }
             // 只在按下时点，且只给键盘主键：面板里的按钮不需要特效
             if isHighlighted, surface == .key { KeyEffectPlayer.play(KeyEffectSettings.current, on: self, tint: LianaPalette.ink) }
             refreshAppearance(animate: !isHighlighted)

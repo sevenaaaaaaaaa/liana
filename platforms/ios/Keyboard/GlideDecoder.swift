@@ -20,11 +20,10 @@ enum GlideDecoder {
         centers.min { hypot($0.value.x-point.x,$0.value.y-point.y) < hypot($1.value.x-point.x,$1.value.y-point.y) }?.key
     }
     private static func samples(_ points: [CGPoint], count: Int) -> [CGPoint] {
-        guard let first = points.first, points.count > 1 else { return Array(repeating: points.first ?? .zero, count: count) }
+        guard count > 1, let first = points.first, points.count > 1 else { return Array(repeating: points.first ?? .zero, count: max(0, count)) }
         var lengths = [0.0]
-        for i in 1..<points.count { lengths.append(lengths.last! + hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y)) }
-        let total = lengths.last!
-        guard total > 0 else { return Array(repeating: first, count: count) }
+        for i in 1..<points.count { lengths.append((lengths.last ?? 0.0) + hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y)) }
+        guard let total = lengths.last, total > 0 else { return Array(repeating: first, count: count) }
         var segment = 1
         return (0..<count).map { index in
             let distance = total * Double(index) / Double(count-1)

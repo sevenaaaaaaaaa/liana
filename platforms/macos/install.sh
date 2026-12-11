@@ -71,7 +71,7 @@ if [[ -x "$BIN" ]]; then
         exit 1
     fi
 else
-    echo "⚠ 未找到可执行文件 $BIN，跳过注册" >&2
+    echo "⚠ 未找到可执行文件 ${BIN}，跳过注册" >&2
 fi
 
 cat <<EOF

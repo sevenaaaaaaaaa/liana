@@ -39,7 +39,9 @@ final class InputCoach {
 
     private let storageKey = "coach.days.v2"
     private let defaults: UserDefaults
+    private let lock = NSLock()
     private var days: [String: Day]
+    private var lastPrunedKey = ""
     /// 合并落盘的定时任务；见 scheduleFlush。
     private var flushWork: DispatchWorkItem?
 
@@ -58,7 +60,11 @@ final class InputCoach {
         } else {
             days = [:]
         }
-        prune()
+        pruneLocked()
+    }
+
+    deinit {
+        flushWork?.cancel()
     }
 
     // MARK: - 记账
@@ -85,16 +91,22 @@ final class InputCoach {
     }
 
     private func mutate(_ change: (inout Day) -> Void) {
+        lock.lock()
         let key = Self.dayKey.string(from: Date())
+        if key != lastPrunedKey {
+            pruneLocked()
+            lastPrunedKey = key
+        }
         var today = days[key] ?? Day()
         change(&today)
         days[key] = today
-        scheduleFlush()
+        scheduleFlushLocked()
+        lock.unlock()
     }
 
     /// 落盘合并：打字期每个按键都全量 JSON 编码 + 写 plist 太重，
     /// 1 秒内的记账合成一次写。内存里的数字始终是准的，只是晚一点进磁盘。
-    private func scheduleFlush() {
+    private func scheduleFlushLocked() {
         flushWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.save() }
         flushWork = work
@@ -103,22 +115,35 @@ final class InputCoach {
 
     /// 立即落盘（键盘收起时调用；进程被杀最多丢 1 秒账）。
     func flush() {
+        lock.lock()
         flushWork?.cancel()
         flushWork = nil
-        save()
+        let snapshot = days
+        lock.unlock()
+        persist(snapshot)
     }
 
     // MARK: - 读
 
     /// 最近 n 天（含今天）的汇总。只统计有记录的日期。
     func report(days window: Int = 7) -> Report {
+        let clampedWindow = max(1, window)
+        lock.lock()
+        let snapshot = days
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
+        var keysToRead: [String] = []
+        keysToRead.reserveCapacity(clampedWindow)
+        for offset in 0..<clampedWindow {
+            if let date = calendar.date(byAdding: .day, value: -offset, to: today) {
+                keysToRead.append(Self.dayKey.string(from: date))
+            }
+        }
+        lock.unlock()
         var totals = Day()
         var active = 0
-        for offset in 0..<max(1, window) {
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
-            guard let day = days[Self.dayKey.string(from: date)] else { continue }
+        for key in keysToRead {
+            guard let day = snapshot[key] else { continue }
             if day.keys == 0 && day.chars == 0 && day.voiceChars == 0 { continue }
             active += 1
             totals.keys += day.keys
@@ -127,29 +152,42 @@ final class InputCoach {
             totals.selections += day.selections
             totals.top1Hits += day.top1Hits
         }
-        return Report(windowDays: window, activeDays: active, keys: totals.keys,
+        return Report(windowDays: clampedWindow, activeDays: active, keys: totals.keys,
                       chars: totals.chars, deletes: totals.deletes,
                       selections: totals.selections, top1Hits: totals.top1Hits)
     }
 
-    func today() -> Day { days[Self.dayKey.string(from: Date())] ?? Day() }
+    func today() -> Day {
+        lock.lock()
+        defer { lock.unlock() }
+        return days[Self.dayKey.string(from: Date())] ?? Day()
+    }
 
     func reset() {
+        lock.lock()
         flushWork?.cancel()
         flushWork = nil
         days = [:]
+        lock.unlock()
         defaults.removeObject(forKey: storageKey)
     }
 
     // MARK: - 落盘
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(days) else { return }
+        lock.lock()
+        let snapshot = days
+        lock.unlock()
+        persist(snapshot)
+    }
+
+    private func persist(_ snapshot: [String: Day]) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: storageKey)
     }
 
     /// 只留最近 30 天，别让账本无限长。
-    private func prune() {
+    private func pruneLocked() {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         guard let cutoff = calendar.date(byAdding: .day, value: -30, to: today) else { return }

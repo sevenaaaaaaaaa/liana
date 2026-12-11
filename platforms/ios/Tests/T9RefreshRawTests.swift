@@ -39,7 +39,14 @@ struct T9RefreshRawTests {
 
         // 3) 真实引擎 + 真实会话，模拟九宫格按键。
         engine = MobileEngine()
-        engine.onUpdate = { Self.latest = $0.snapshot }
+        var now: TimeInterval = 1000
+        engine.clock = { now }
+        engine.onUpdate = {
+            Self.latest = $0.snapshot
+            if !$0.committed.isEmpty { Self.lastCommitted = $0.committed }
+            Self.lastDeletes = $0.deletes
+            Self.lastUndone = $0.undoneCommit
+        }
         engine.start(bundle: .main, mode: "t9")
         drain("start", until: { Self.latest != nil })
 
@@ -61,12 +68,92 @@ struct T9RefreshRawTests {
                      "94264 候选全空：\(long?.candidates ?? [])")
         precondition(long?.candidates.contains("想") == true,
                      "94264 应能选出「想」：\(long?.candidates.prefix(8) ?? [])")
+        precondition(!(long?.t9Syllables.isEmpty ?? true),
+                     "T9 左栏选音轨不应为空")
 
-        print("✓ t9-refresh-raw：raw=\(long?.raw ?? "")，候选 \(long?.candidates.count ?? 0) 条，首位 \(long?.candidates.first ?? "?")")
+        // 3a) T9 选音筛选 + 分层退格（第一次退格先取消筛选，第二次才删末位数字）
+        let firstSyl = long!.t9Syllables[0]
+        engine.submit(.filterT9Syllable(firstSyl), document: nil)
+        drain("t9-filter", until: { Self.latest?.selectedT9Syllable == firstSyl })
+        engine.submit(.backspace, document: nil)
+        drain("t9-bs-unfilter", until: { Self.latest?.selectedT9Syllable == nil && Self.latest?.raw == "94264" })
+
+        // 3b) T9 退格回归（不能因辅助 session 非空而吞掉退格）
+        engine.submit(.backspace, document: nil)
+        drain("t9-bs-digit", until: { Self.latest?.raw == "9426" })
+        precondition(Self.latest?.raw == "9426", "T9 退格应删掉末位数字：raw=\(Self.latest?.raw ?? "<nil>")")
+
+        // 3c) T9 并发前缀选词竞态回归（点旧候选的同时已有新键进入，不能把数字串喂进拼音 session）
+        Self.lastCommitted = ""
+        engine.submit(.select(0, raw: "94", text: "一"), document: nil)
+        drain("t9-stale-select", until: { Self.latest?.raw == "26" && Self.lastCommitted == "一" })
+        precondition(Self.lastCommitted == "一" && Self.latest?.raw == "26",
+                     "T9 并发选词应保留剩余数字后缀：committed=\(Self.lastCommitted) raw=\(Self.latest?.raw ?? "<nil>")")
+        engine.submit(.clear, document: nil)
+        drain("t9-clear", until: { Self.latest?.raw == "" })
+
+        // 4) 全拼 3+ 字母连打 + 并发查询/内存回收稳定性回归（防 3 字母 OOM / SQLite 跨线程竞争）
+        engine.submit(.mode("pinyin"), document: nil)
+        drain("mode-pinyin", until: { Self.latest?.raw == "" })
+        feed(engine, "nihao")
+        var queriedWords = false
+        var queriedCount = false
+        engine.learnedWords(preview: true) { _ in queriedWords = true }
+        engine.learnedCount(for: "你好") { _ in queriedCount = true }
+        drain("nihao", until: { Self.latest?.raw == "nihao" && queriedWords && queriedCount })
+        let pinyinSnap = Self.latest
+        precondition(pinyinSnap?.candidates.contains("你好") == true,
+                     "全拼 nihao 应出「你好」：\(pinyinSnap?.candidates.prefix(8) ?? [])")
+        engine.trimMemory()
+        engine.submit(.clear, document: nil)
+        feed(engine, "woxihuan")
+        drain("after-trim", until: { Self.latest?.raw == "woxihuan" })
+        precondition(!(Self.latest?.candidates.isEmpty ?? true), "trimMemory 后继续连打应正常出词")
+
+        // 5) P2：相邻换位（1-swap）纠错（nihoa → 你好）
+        engine.submit(.clear, document: nil)
+        drain("pre-swap-clear", until: { Self.latest?.raw == "" })
+        feed(engine, "nihoa")
+        drain("nihoa", until: { Self.latest?.raw == "nihoa" })
+        precondition(Self.latest?.candidates.contains("你好") == true,
+                     "1-swap nihoa 应纠错出「你好」：\(Self.latest?.candidates.prefix(6) ?? [])")
+        precondition(CandidateNoiseFilter.digitTranspositions("64246").contains("64426"),
+                     "T9 1-swap 应生成 64426")
+
+        // 6) P2：上屏后 1.5s 内退格反悔撤销回组合态，超时后恢复普通单字删除
+        engine.submit(.clear, document: nil)
+        drain("pre-undo-clear", until: { Self.latest?.raw == "" })
+        feed(engine, "nihao")
+        drain("undo-nihao", until: { Self.latest?.raw == "nihao" && Self.latest?.candidates.first == "你好" })
+        now = 2000.0
+        Self.lastCommitted = ""
+        engine.submit(.space, document: nil)
+        drain("undo-commit", until: { Self.latest?.raw == "" && Self.lastCommitted == "你好" })
+        // 0.6s 内（≤ 1.5s）退格：撤回「你好」（deletes=2）并恢复 raw="nihao"
+        now = 2000.6
+        Self.lastDeletes = 0
+        Self.lastUndone = nil
+        engine.submit(.backspace, document: nil)
+        drain("undo-within-window", until: { Self.latest?.raw == "nihao" && Self.lastDeletes == 2 && Self.lastUndone == "你好" })
+        // 再次上屏后超过 1.5s（2.0s）：只删 1 字，不恢复组合态
+        now = 2010.0
+        Self.lastCommitted = ""
+        engine.submit(.space, document: nil)
+        drain("undo-commit-2", until: { Self.latest?.raw == "" && Self.lastCommitted == "你好" })
+        now = 2012.0
+        Self.lastDeletes = 0
+        Self.lastUndone = nil
+        engine.submit(.backspace, document: nil)
+        drain("undo-expired", until: { Self.lastDeletes == 1 && Self.latest?.raw == "" && Self.lastUndone == nil })
+
+        print("✓ t9-refresh-raw：T9 raw=\(long?.raw ?? "")（\(long?.candidates.count ?? 0) 条）+ 1-swap 纠错 & 1.5s 上屏撤回全部通过")
     }
 
     private static var engine: MobileEngine!
     private static var latest: MobileEngine.Snapshot?
+    private static var lastCommitted = ""
+    private static var lastDeletes = 0
+    private static var lastUndone: String?
 
     // MARK: - 驱动
 

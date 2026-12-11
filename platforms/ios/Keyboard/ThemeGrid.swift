@@ -157,10 +157,10 @@ final class EffectGrid: UIView {
             row.distribution = .fillEqually
             for offset in 0..<columns {
                 let i = index + offset
-                let button = LianaPressButton(frame: .zero)
-                button.surface = .utility
-                button.rounded = 12
                 if i < all.count {
+                    let button = LianaPressButton(frame: .zero)
+                    button.surface = .utility
+                    button.rounded = 12
                     let effect = all[i]
                     button.setTitle(effect.title, for: .normal)
                     button.titleLabel?.font = LianaPalette.font(13, weight: .medium, maximum: 17)
@@ -170,8 +170,10 @@ final class EffectGrid: UIView {
                         self?.refresh()
                     }, for: .touchUpInside)
                     buttons.append((effect, button))
+                    row.addArrangedSubview(button)
+                } else {
+                    row.addArrangedSubview(UIView())
                 }
-                row.addArrangedSubview(button)
             }
             stack.addArrangedSubview(row)
             index += columns
