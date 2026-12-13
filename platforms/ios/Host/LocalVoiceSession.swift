@@ -42,6 +42,13 @@ final class LocalVoiceSession {
     private func transition(_ state: State) { self.state = state; onState?(state) }
     func start() {
         stop(); generation += 1; let token = generation; transition(.requesting)
+        guard Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil,
+              Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
+            transition(.idle)
+            let msg = "当前安装包缺少语音或麦克风权限声明，请重新签名安装。"
+            onIssue?(.failed(msg)); onStatus?(msg)
+            return
+        }
         SFSpeechRecognizer.requestAuthorization { [weak self] permission in
             DispatchQueue.main.async {
                 guard let self, token == self.generation else { return }
@@ -49,7 +56,7 @@ final class LocalVoiceSession {
                     self.transition(.idle); self.onIssue?(.speechPermissionDenied)
                     self.onStatus?("请在系统设置中允许语音识别。"); return
                 }
-                AVAudioSession.sharedInstance().requestRecordPermission { [weak self] allowed in
+                self.requestMicrophonePermission { [weak self] allowed in
                     DispatchQueue.main.async {
                         guard let self, token == self.generation else { return }
                         guard allowed else {
@@ -62,6 +69,15 @@ final class LocalVoiceSession {
             }
         }
     }
+
+    private func requestMicrophonePermission(_ completion: @escaping (Bool) -> Void) {
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission(completionHandler: completion)
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission(completion)
+        }
+    }
+
     private func record() {
         let language = self.language
         guard let recognizer = SFSpeechRecognizer(locale: language.locale) else {
@@ -75,21 +91,35 @@ final class LocalVoiceSession {
             return
         }
         do {
-            let session=AVAudioSession.sharedInstance(); try session.setCategory(.record,mode:.measurement,options:[.duckOthers]); try session.setActive(true)
-            let request=SFSpeechAudioBufferRecognitionRequest(); request.requiresOnDeviceRecognition=true; request.shouldReportPartialResults=true; request.taskHint = .dictation; self.request=request
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.requiresOnDeviceRecognition = true
+            request.shouldReportPartialResults = true
+            request.taskHint = .dictation
+            self.request = request
             if #available(iOS 16.0, *) { request.addsPunctuation = true }
-            let input=engine.inputNode; let format=input.outputFormat(forBus:0)
-            guard format.sampleRate > 0 else { throw MobileImportError.message("麦克风尚未就绪，请稍后重试。") }
-            var lastMeter: CFTimeInterval=0
-            input.installTap(onBus:0,bufferSize:1024,format:format) { [weak request, weak self] buffer,_ in
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                throw MobileImportError.message("麦克风尚未就绪，请稍后重试。")
+            }
+            if installedTap {
+                input.removeTap(onBus: 0)
+                installedTap = false
+            }
+            var lastMeter: CFTimeInterval = 0
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak request, weak self] buffer, _ in
                 request?.append(buffer)
-                let now=CACurrentMediaTime()
-                guard now-lastMeter > 0.08,let samples=buffer.floatChannelData?[0] else { return }; lastMeter=now
-                let count=Int(buffer.frameLength); let strideSize=max(1,count/128); var power:Float=0; var measured=0
-                for i in stride(from:0,to:count,by:strideSize) { power += samples[i]*samples[i]; measured += 1 }
-                let level=min(1,sqrt(power/Float(max(1,measured)))*7)
+                let now = CACurrentMediaTime()
+                guard now - lastMeter > 0.08, let samples = buffer.floatChannelData?[0] else { return }; lastMeter = now
+                let count = Int(buffer.frameLength); let strideSize = max(1, count / 128); var power: Float = 0; var measured = 0
+                for i in stride(from: 0, to: count, by: strideSize) { power += samples[i] * samples[i]; measured += 1 }
+                let level = min(1, sqrt(power / Float(max(1, measured))) * 7)
                 DispatchQueue.main.async { [weak self] in if self?.state == .recording { self?.onLevel?(level) } }
-            }; installedTap=true
+            }
+            installedTap = true
             let token=generation
             task=recognizer.recognitionTask(with:request) { [weak self] result,error in
                 DispatchQueue.main.async {

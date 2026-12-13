@@ -39,8 +39,9 @@ final class MobileToolsHomeViewController: UIViewController {
             id:"tools.devices"
         ) { [weak self] in self?.presentSheet(LianaGuideViewController()) })
 
-        let licenses = LianaUI.button("开源代码与许可", role:.plain, id:"tools.licenses") {
-            UIApplication.shared.open(URL(string:"https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor")!)
+        let licenses = LianaUI.button("开源代码与许可", role: .plain, id: "tools.licenses") {
+            guard let url = URL(string: "https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor") else { return }
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
         }
         stack.addArrangedSubview(licenses)
 

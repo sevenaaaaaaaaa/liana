@@ -3,8 +3,10 @@ import UIKit
 /// iOS 27 requires scenes for apps linked against its SDK. The window and file
 /// delivery belong to the connected scene, not the process-wide app delegate.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    private enum PendingRoute { case voice, settings, file(URL) }
+
     var window: UIWindow?
-    private var pendingDocument: URL?
+    private var pendingRoute: PendingRoute?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
@@ -13,44 +15,61 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.tintColor = LianaPalette.ink
         window.rootViewController = ViewController()
         self.window = window
-        pendingDocument = connectionOptions.urlContexts.first(where: { $0.url.isFileURL })?.url
+        for context in connectionOptions.urlContexts {
+            enqueue(url: context.url)
+        }
         window.makeKeyAndVisible()
+        deliverPendingRoute()
     }
 
-    func sceneDidBecomeActive(_ scene: UIScene) { deliverPendingDocument() }
+    func sceneDidBecomeActive(_ scene: UIScene) { deliverPendingRoute() }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         for context in contexts {
-            let url = context.url
-            if url.scheme == "liana", url.host == "voice" {
-                // 键盘的麦克风键把人送回这里：直接打开语音页，省得自己找
-                DispatchQueue.main.async { [weak self] in
-                    guard let controller = self?.window?.rootViewController as? ViewController else { return }
-                    controller.startVoiceFromKeyboard()
-                }
-                continue
-            }
-            if url.scheme == "liana", url.host == "settings" {
-                DispatchQueue.main.async { [weak self] in
-                    guard let controller = self?.window?.rootViewController as? ViewController else { return }
-                    controller.openToolsFromKeyboard()
-                }
-                continue
-            }
-            if url.isFileURL { pendingDocument = url }
+            enqueue(url: context.url)
         }
-        if scene.activationState == .foregroundActive { deliverPendingDocument() }
+        if scene.activationState == .foregroundActive || window?.rootViewController?.viewIfLoaded?.window != nil {
+            deliverPendingRoute()
+        }
     }
 
-    private func deliverPendingDocument() {
-        guard let url = pendingDocument, let controller = window?.rootViewController as? ViewController else { return }
-        pendingDocument = nil
+    private func enqueue(url: URL) {
+        if url.scheme?.lowercased() == "liana" {
+            switch url.host?.lowercased() {
+            case "voice":
+                pendingRoute = .voice
+                return
+            case "settings":
+                pendingRoute = .settings
+                return
+            default:
+                break
+            }
+        }
+        if url.isFileURL {
+            pendingRoute = .file(url)
+        }
+    }
+
+    private func deliverPendingRoute() {
+        guard let route = pendingRoute, let controller = window?.rootViewController as? ViewController else { return }
+        pendingRoute = nil
         // Avoid presenting a navigation controller before the new scene's root
-        // controller has joined a visible window, including cold file launches.
+        // controller has joined a visible window, including cold deep-link launches.
         DispatchQueue.main.async { [weak self, weak controller] in
             guard let self, let controller else { return }
-            if controller.viewIfLoaded?.window != nil { controller.showMacLink(file: url) }
-            else { self.pendingDocument = url }
+            guard controller.viewIfLoaded?.window != nil else {
+                self.pendingRoute = route
+                return
+            }
+            switch route {
+            case .voice:
+                controller.startVoiceFromKeyboard()
+            case .settings:
+                controller.openToolsFromKeyboard()
+            case .file(let url):
+                controller.showMacLink(file: url)
+            }
         }
     }
 }

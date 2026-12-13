@@ -2,6 +2,26 @@
 
 松萝 Liana 面向用户的版本记录，新版本在上。每日构建见 GitHub Releases 中的 **Nightly** 预发布。
 
+## 0.42.0 — 2026-12-13 · iOS 键盘四层 UI 框架重构与系统 API 兼容性全面加固
+
+彻底根治 iOS 端候选词被不明遮罩挡住与点击语音入口闪退两大真机问题，同时对 iOS 键盘扩展与宿主 App 的 UI 层级与系统接口做了一次系统级重构与合规审计。
+
+### iOS 键盘四层 UI 架构重整（根治候选词遮挡）
+
+- **单态互斥顶栏框架（`KeyboardHeaderState`）**：将顶栏严格重构为空闲工具栏（`idleBar`）、输入候选/链式联想栏（`candidateRow`）、待用验证码条（`otpChip`）三个互斥槽位，彻底改变旧版将多组视图硬叠在同一坐标上靠零散 `isHidden` 拼凑的做法；验证码条一旦开始打字自动让位给候选词，联想态松萝叶按钮不再被候选容器遮挡。
+- **候选栏自动零宽折叠与专职候选芯片（`CandidateChipButton`）**：候选栏改用横向 `UIStackView` 管理全部槽位，隐藏的拼音胶囊、译文芯片与展开按钮自动折叠为 0 宽，让候选滚动区拿满 100% 净宽；候选词与键帽样式引擎（`LianaPressButton`）彻底解耦，按下高亮或深浅色切换时不再被键帽底色/阴影覆写。
+- **物理隔绝键区放大气泡与覆盖面板（`bodyHost` + `KeyboardPanelHost`）**：将 `calloutView` 宿主从根视图迁入键区容器 `bodyHost` 并由 `KeyboardCalloutGeometry` 严格限定坐标在键区内，彻底杜绝按下顶行字母键时放大气泡向上溢出盖死候选词（附带自动超时收起兜底）；新增独占覆盖面板宿主 `KeyboardPanelHost` 统一托管抽屉、展开候选、设置、工具、剪贴板、蓝牙与语音引导等全部面板，解决多面板重叠、遗漏 `bringSubviewToFront` 与垂直过约束问题。
+
+### iOS 语音入口闪退修复与全盘系统 API 合规加固
+
+- **彻底根治点击语音入口闪退**：原 `openHostVoice()` 在 `NSExtensionContext.open` 非主线程回调中直接创建并调用 `self.present(UIAlertController)`，违反 Apple 键盘扩展沙盒与主线程规范导致直接闪退。现新增跨版本安全的 `KeyboardHostURLOpener`（前置 `HostURLOpenPolicy` 校验 + 主线程保证 + Objective-C Runtime 安全探测现代三参 `open(_:options:completionHandler:)` + 降级兜底），并在无法直接切出宿主时于 `panelHost` 优雅展示键盘内联「语音输入」引导与一键粘贴面板。
+- **Keyboard Extension 清零全部 `UIAlertController` 与 `present(...)`**：将键盘扩展内残留的语音长按提示、清空学习记录、编辑符号页、长按候选词解释等全部 5 处高危 modal 弹窗改为非侵入式内联面板、二段确认按钮与底部操作条，严格符合 Apple Keyboard Extension 规范。
+- **宿主 App 系统接口版本兼容与防御加固**：
+  - `LocalVoiceSession` 适配 iOS 17+ `AVAudioApplication.requestRecordPermission`（兼容 iOS 15–16 旧接口），录音前防御性校验 `Info.plist` 权限键、`sampleRate > 0 && channelCount > 0` 与先拆旧 Tap 再 `installTap`，杜绝 ObjC `NSException` 与 TCC 强杀；
+  - `SceneDelegate` 补齐冷启动 `liana://voice` 与 `liana://settings` 深度链接路由，`ViewController.presentSheet` 先安全收起已有弹窗再展示目标页；
+  - `BluetoothTextBridge` 增加蓝牙权限声明检查；清理宿主多处 `URL(string:)!` 强制解包，补齐键盘扩展剪贴板读取的 `hasFullAccess` 防御。
+- **新增纯逻辑回归测试**：新增 `KeyboardChromeStateTests`（覆盖顶栏单态互斥、放大气泡防越界、宿主 URL 跳转前置策略）并接入 `scripts/test-logic.sh` CI 闸门。
+
 ## 0.41.0 — 2026-12-11 · iOS 候选/联想/词库与手感颜值全面重做、macOS 多语言按需三击开关
 
 围绕 iOS 移动端的五大核心痛点（候选词、联想词、多词库支持、布局手感与视觉、入口与设置层级）做了一次彻底重构，同时优化 macOS 多语言候选的日常无打扰体验。

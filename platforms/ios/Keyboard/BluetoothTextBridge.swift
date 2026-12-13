@@ -31,6 +31,10 @@ final class BluetoothTextBridge: NSObject, CBCentralManagerDelegate, CBPeriphera
 
     private func powered(_ action: @escaping () -> Void) {
         if central == nil {
+            guard Bundle(for: BluetoothTextBridge.self).object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") != nil else {
+                publish("当前安装包缺少蓝牙权限声明，请重新安装后重试。")
+                return
+            }
             pendingAction = action
             central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false])
         } else if central?.state == .poweredOn { action() }

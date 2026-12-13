@@ -169,6 +169,7 @@ final class KeyboardSurfaceView: UIView {
     private var repeatDelayTimers: [ObjectIdentifier: Timer] = [:]
     private var cachedRects: [KeyHitRect<ObjectIdentifier>] = []
     private var layoutCacheValid = false
+    private var calloutAutoHideWork: DispatchWorkItem?
     private lazy var calloutView: UIView = {
         let box = UIView()
         box.isUserInteractionEnabled = false
@@ -209,6 +210,13 @@ final class KeyboardSurfaceView: UIView {
         layoutCacheValid = false
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            resetTouchTracking()
+        }
+    }
+
     func invalidateKeyRectCache() {
         layoutCacheValid = false
     }
@@ -234,7 +242,8 @@ final class KeyboardSurfaceView: UIView {
         hideCallout()
     }
 
-    /// 0ms 按下放大气泡：仅对单字符字母/符号键显示（避免遮挡拇指下方窄键），Rollover/抬手立即收起。
+    /// 0ms 按下放大气泡：仅对单字符字母/符号键显示（避免遮挡拇指下方窄键），
+    /// 坐标严格约束在 `calloutHost`（键区 `bodyHost`）之内，绝不向上溢出遮挡顶栏候选词。
     func showCallout(for button: UIButton) {
         guard let title = button.title(for: .normal),
               title.count == 1,
@@ -254,16 +263,21 @@ final class KeyboardSurfaceView: UIView {
             label.textColor = LianaPalette.ink
         }
         let rect = button.convert(button.bounds, to: host)
-        let bubbleW = max(48, rect.width + 16)
-        let bubbleH: CGFloat = 52
-        let x = min(max(4, rect.midX - bubbleW / 2), host.bounds.width - bubbleW - 4)
-        let y = max(2, rect.minY - bubbleH - 5)
-        calloutView.frame = CGRect(x: x, y: y, width: bubbleW, height: bubbleH)
+        calloutView.frame = KeyboardCalloutGeometry.frame(forKeyRect: rect, inBodySize: host.bounds.size)
         calloutView.isHidden = false
         host.bringSubviewToFront(calloutView)
+        calloutAutoHideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.engine.entries.isEmpty else { return }
+            self.hideCallout()
+        }
+        calloutAutoHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     func hideCallout() {
+        calloutAutoHideWork?.cancel()
+        calloutAutoHideWork = nil
         calloutView.isHidden = true
     }
 

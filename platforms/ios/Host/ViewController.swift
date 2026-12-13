@@ -123,7 +123,10 @@ final class ViewController: UIViewController, UITextViewDelegate {
         guideSlot.addArrangedSubview(LianaUI.card(cardViews, spacing:8))
     }
     func textViewDidBeginEditing(_ textView:UITextView) { DispatchQueue.main.async { [weak self] in guard let self,let scroll=self.scroll else { return }; self.view.layoutIfNeeded(); scroll.scrollRectToVisible(self.testInput.convert(self.testInput.bounds,to:scroll).insetBy(dx:0,dy:-16),animated:LianaMotion.enabled) } }
-    private func openAppSettings() { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) }
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
     private func showGuide() { presentSheet(LianaGuideViewController()) }
     private func showTools() { presentSheet(MobileToolsHomeViewController()) }
 
@@ -137,10 +140,19 @@ final class ViewController: UIViewController, UITextViewDelegate {
     func openToolsFromKeyboard() {
         presentSheet(KeyboardSettingsViewController())
     }
-    private func presentSheet(_ controller:UIViewController) {
-        let navigation = UINavigationController(rootViewController:controller)
-        navigation.sheetPresentationController?.detents = [.large()]; navigation.sheetPresentationController?.prefersGrabberVisible = true
-        present(navigation,animated:true)
+    private func presentSheet(_ controller: UIViewController) {
+        let show = { [weak self] in
+            guard let self else { return }
+            let navigation = UINavigationController(rootViewController: controller)
+            navigation.sheetPresentationController?.detents = [.large()]
+            navigation.sheetPresentationController?.prefersGrabberVisible = true
+            self.present(navigation, animated: true)
+        }
+        if presentedViewController != nil {
+            dismiss(animated: false, completion: show)
+        } else {
+            show()
+        }
     }
     func showMacLink(file: URL? = nil) {
         if let navigation=presentedViewController as? UINavigationController,let existing=navigation.viewControllers.first as? PetLinkViewController {

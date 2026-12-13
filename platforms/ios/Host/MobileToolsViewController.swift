@@ -219,7 +219,10 @@ final class MobileToolsViewController:UIViewController,UIDocumentPickerDelegate,
             }; pairing.isEnabled=profile != nil; content.addArrangedSubview(pairing)
             content.addArrangedSubview(LianaUI.label("键盘工具 → 同步 → 接收配对。Mac 收件箱开启剪贴板许可后，即可按需双向同步文字。",size:13,muted:true))
             content.addArrangedSubview(LianaActionRow(title:"外接语音与编码设备",subtitle:"了解蓝牙 HID 与 BLE 的连接方式",icon:"waveform",id:"mobile.devices") { [weak self] in self?.present(UINavigationController(rootViewController:LianaGuideViewController()),animated:true) })
-            content.addArrangedSubview(LianaUI.button("开源代码与许可",role:.plain,id:"mobile.licenses") { UIApplication.shared.open(URL(string:"https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor")!) })
+            content.addArrangedSubview(LianaUI.button("开源代码与许可", role: .plain, id: "mobile.licenses") {
+                guard let url = URL(string: "https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor") else { return }
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            })
         }
         updateStatus()
     }

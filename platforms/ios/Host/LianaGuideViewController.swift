@@ -13,7 +13,10 @@ final class LianaGuideViewController:UIViewController {
         ] {
             stack.addArrangedSubview(LianaUI.card([LianaUI.label(number,size:12,weight:.semibold,muted:true),LianaUI.label(title,size:19,weight:.semibold),LianaUI.label(body,size:15,muted:true)]))
         }
-        stack.addArrangedSubview(LianaUI.button("打开系统设置",icon:"gearshape",role:.primary,id:"guide.settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) })
+        stack.addArrangedSubview(LianaUI.button("打开系统设置", icon: "gearshape", role: .primary, id: "guide.settings") {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        })
         stack.addArrangedSubview(LianaUI.card([LianaUI.label("每个入口，都有明确用途",size:18,weight:.semibold),LianaUI.label("四格：输入方案、表情、同步与词库。\n波形：外接 BLE 设备，预览文字后插入。\n滑块：主题、布局与触感。",size:15,muted:true)]))
         stack.addArrangedSubview(LianaUI.card([LianaUI.label("外接设备",size:18,weight:.semibold),LianaUI.label("蓝牙 HID 设备在系统蓝牙设置中配对，直接输入当前 App。BLE 在键盘波形入口连接，接收设备已识别的文字；设备需要提供兼容的文字通道。",size:15,muted:true)]))
         stack.addArrangedSubview(LianaUI.card([LianaUI.label("权限，只在需要时开启",size:18,weight:.semibold),LianaUI.label("普通输入与布局留在本机。接收 App 内容、蓝牙与 Mac 同步需要允许键盘完全访问；语音在主 App 请求麦克风与识别权限。Mac 同步另外需要配对与许可。",size:15,muted:true)]))

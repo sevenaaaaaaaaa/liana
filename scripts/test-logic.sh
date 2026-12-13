@@ -83,6 +83,9 @@ run t9-disambiguator \
 run vault-core \
   platforms/ios/Shared/VaultCore.swift \
   platforms/ios/Tests/VaultCoreTests.swift
+run keyboard-chrome-state \
+  platforms/ios/Keyboard/KeyboardChromeState.swift \
+  platforms/ios/Tests/KeyboardChromeStateTests.swift
 
 echo
 echo "==> iOS T9 刷新周期（真实 FFI 会话 + 词库）"
