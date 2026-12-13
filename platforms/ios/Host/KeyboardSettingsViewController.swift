@@ -1,12 +1,35 @@
 import UIKit
 
-/// 宿主 App 后端完整键盘设置页（`liana://settings` 直达入口）：
-/// 将低频、多步、重型配置（30+ 配色、动效、手感滑块、自定义符号表、云端翻译 API）
-/// 从 250pt 的小键盘收敛至主 App 大屏编辑，并通过 `KeyboardConfigSync` 双通道静默同步到键盘。
+/// 宿主 App 后端完整设置与管理中心（`liana://settings` 直达入口）：
+/// 键盘前端只保留「互动立即可见 / 直接输出」的轻入口，所有重配置与管理项统一收口在此：
+/// 1. 词库与字体（下载/导入词库、链式联想、候选字号）
+/// 2. 键盘布局、尺寸与触感音效（九键形态、触感、按键音、顶栏快捷入口定制、尺寸滑块、自定义符号页）
+/// 3. 外观与皮肤（浅深色、30+ 配色画廊、点击特效）
+/// 4. AI 与翻译供应商配置（双语翻译、云端接口、模型、API Key）
+/// 5. 输入设备、常用词汇与剪贴板管理（短语、外接设备/连接 Mac、本地密码库、剪贴板清理）
+/// 6. 联网功能与隐私选项（离线优先说明、完全访问权限管理）
 final class KeyboardSettingsViewController: UIViewController {
+    private static let frontendToolbarOptions: [(id: String, title: String)] = [
+        ("voice", "语音输入"),
+        ("translate", "双语翻译"),
+        ("skin", "换皮肤"),
+        ("layoutSwitch", "键盘布局"),
+        ("emoji", "表情"),
+        ("clipboard", "剪贴板"),
+        ("phrases", "常用语"),
+        ("handwriting", "手写"),
+        ("oneHanded", "单手模式"),
+        ("traditional", "简繁切换"),
+        ("haptics", "触感反馈"),
+        ("sound", "按键音"),
+    ]
+    private static let defaultToolbarIDs = ["emoji", "clipboard", "voice", "phrases", "translate"]
+
     private var snapshot = KeyboardConfigSync.loadHostMirror()
     private let statusLabel = LianaUI.label("每次修改自动同步到键盘，切回任意输入框即生效。", size: 12, muted: true)
     private var effectButtons: [KeyEffect: LianaPressButton] = [:]
+    private var toolbarButtons: [String: LianaPressButton] = [:]
+    private let toolbarCountLabel = LianaUI.label("", size: 12, muted: true)
     private var symbolFields: [UITextField] = []
     private let baseURLField = UITextField()
     private let modelField = UITextField()
@@ -14,7 +37,7 @@ final class KeyboardSettingsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "键盘设置"
+        title = "设置与管理中心"
         LianaUI.navigation(self)
         navigationItem.rightBarButtonItem = LianaUI.closeItem(id: "host.settings.done") { [weak self] in
             self?.dismiss(animated: true)
@@ -22,11 +45,11 @@ final class KeyboardSettingsViewController: UIViewController {
         view.backgroundColor = LianaPalette.background
 
         let stack = LianaUI.scrollStack(in: self, spacing: 16)
-        stack.addArrangedSubview(LianaUI.label("键盘与输入设置", size: 22, weight: .semibold))
+        stack.addArrangedSubview(LianaUI.label("设置与管理中心", size: 22, weight: .semibold))
         statusLabel.accessibilityIdentifier = "host.settings.status"
         stack.addArrangedSubview(statusLabel)
 
-        // 0. 候选词、联想与词库（最高频、最核心）
+        // 1. 词库与字体
         let predictionsRow = makeToggleRow(
             title: "上屏后显示链式联想词",
             isOn: snapshot.predictionsEnabled ?? true,
@@ -40,7 +63,7 @@ final class KeyboardSettingsViewController: UIViewController {
             value: Float(snapshot.candidateFont ?? 18), range: 14...24
         ) { [weak self] v in self?.snapshot.candidateFont = Double(v.rounded()); self?.publishChange() }
         let dictRow = LianaActionRow(
-            title: "词库与领域词包管理",
+            title: "下载与导入词库",
             subtitle: "官方 6 大专业词包 · 支持搜狗 .scel / Rime / TSV / IFD 导入",
             icon: "books.vertical",
             id: "host.settings.dicts"
@@ -48,44 +71,13 @@ final class KeyboardSettingsViewController: UIViewController {
             self?.navigationController?.pushViewController(DictManagerViewController(), animated: true)
         }
         stack.addArrangedSubview(LianaUI.card([
-            LianaUI.label("候选、联想与词库", size: 15, weight: .semibold),
+            LianaUI.label("词库与字体", size: 15, weight: .semibold),
+            dictRow,
             predictionsRow,
             candidateFontSlider,
-            dictRow,
         ], spacing: 10))
 
-        // 1. 外观、配色与按键动效
-        let appearanceSeg = LianaUI.segment(["跟随系统", "浅色", "深色"])
-        appearanceSeg.selectedSegmentIndex = min(2, max(0, snapshot.appearance ?? 0))
-        appearanceSeg.accessibilityIdentifier = "host.settings.appearance"
-        appearanceSeg.addAction(UIAction { [weak self, weak appearanceSeg] _ in
-            guard let self, let seg = appearanceSeg else { return }
-            self.snapshot.appearance = seg.selectedSegmentIndex
-            self.publishChange()
-        }, for: .valueChanged)
-
-        let colorwayRow = LianaActionRow(
-            title: "30+ 配色画廊",
-            subtitle: "当前：\(LianaColorway(rawValue: snapshot.colorway ?? "")?.title ?? LianaPalette.colorway.title)",
-            icon: "paintpalette",
-            id: "host.settings.colorways"
-        ) { [weak self] in
-            let gallery = ColorwayGalleryViewController()
-            let nav = UINavigationController(rootViewController: gallery)
-            nav.modalPresentationStyle = .pageSheet
-            self?.present(nav, animated: true)
-        }
-
-        let effectGrid = makeEffectGrid()
-        stack.addArrangedSubview(LianaUI.card([
-            LianaUI.label("外观与动效", size: 15, weight: .semibold),
-            appearanceSeg,
-            colorwayRow,
-            LianaUI.label("点击特效", size: 13, muted: true),
-            effectGrid,
-        ], spacing: 10))
-
-        // 2. 手感与几何滑块
+        // 2. 键盘布局、顶栏快捷入口、尺寸与触感音效
         let nineKeySeg = LianaUI.segment(["九键 · 侧栏", "九键 · 经典"])
         nineKeySeg.selectedSegmentIndex = (snapshot.nineKeyLayout == "classic") ? 1 : 0
         nineKeySeg.accessibilityIdentifier = "host.settings.ninekey"
@@ -104,6 +96,15 @@ final class KeyboardSettingsViewController: UIViewController {
             self?.publishChange()
         }
 
+        let soundRow = makeToggleRow(
+            title: "键盘按键音",
+            isOn: snapshot.soundEnabled ?? false,
+            id: "host.settings.sound"
+        ) { [weak self] on in
+            self?.snapshot.soundEnabled = on
+            self?.publishChange()
+        }
+
         let markedRow = makeToggleRow(
             title: "输入框内联拼音（游戏兼容可关）",
             isOn: snapshot.inlineMarkedText ?? true,
@@ -113,11 +114,16 @@ final class KeyboardSettingsViewController: UIViewController {
             self?.publishChange()
         }
 
+        let toolbarPicker = makeToolbarEntriesGrid()
         var feelViews: [UIView] = [
-            LianaUI.label("手感与几何", size: 15, weight: .semibold),
+            LianaUI.label("布局、顶栏、尺寸与音效", size: 15, weight: .semibold),
             nineKeySeg,
             hapticsRow,
+            soundRow,
             markedRow,
+            LianaUI.label("键盘顶栏快捷入口（仅含即时互动项，最多 6 个）", size: 13, weight: .medium),
+            toolbarCountLabel,
+            toolbarPicker,
         ]
         feelViews.append(makeSlider(
             title: "按键高度", unit: "pt", id: "host.settings.keyHeight",
@@ -137,7 +143,128 @@ final class KeyboardSettingsViewController: UIViewController {
         ) { [weak self] v in self?.snapshot.gestureHold = Double(v.rounded()) / 10.0; self?.publishChange() })
         stack.addArrangedSubview(LianaUI.card(feelViews, spacing: 10))
 
-        // 3. 自定义符号页（3 行大屏表单）
+        // 3. 外观、皮肤与按键动效
+        let appearanceSeg = LianaUI.segment(["跟随系统", "浅色", "深色"])
+        appearanceSeg.selectedSegmentIndex = min(2, max(0, snapshot.appearance ?? 0))
+        appearanceSeg.accessibilityIdentifier = "host.settings.appearance"
+        appearanceSeg.addAction(UIAction { [weak self, weak appearanceSeg] _ in
+            guard let self, let seg = appearanceSeg else { return }
+            self.snapshot.appearance = seg.selectedSegmentIndex
+            self.publishChange()
+        }, for: .valueChanged)
+
+        let colorwayRow = LianaActionRow(
+            title: "30+ 皮肤配色画廊",
+            subtitle: "当前：\(LianaColorway(rawValue: snapshot.colorway ?? "")?.title ?? LianaPalette.colorway.title)",
+            icon: "paintpalette",
+            id: "host.settings.colorways"
+        ) { [weak self] in
+            let gallery = ColorwayGalleryViewController()
+            let nav = UINavigationController(rootViewController: gallery)
+            nav.modalPresentationStyle = .pageSheet
+            self?.present(nav, animated: true)
+        }
+
+        let effectGrid = makeEffectGrid()
+        stack.addArrangedSubview(LianaUI.card([
+            LianaUI.label("外观、皮肤与动效", size: 15, weight: .semibold),
+            appearanceSeg,
+            colorwayRow,
+            LianaUI.label("点击特效", size: 13, muted: true),
+            effectGrid,
+        ], spacing: 10))
+
+        // 4. AI 与翻译供应商配置
+        let bilingualRow = makeToggleRow(
+            title: "双语模式（候选旁实时展示译文）",
+            isOn: snapshot.bilingualOn ?? false,
+            id: "host.settings.bilingual"
+        ) { [weak self] on in
+            self?.snapshot.bilingualOn = on
+            self?.publishChange()
+        }
+        let cloudRow = makeToggleRow(
+            title: "启用云端 AI / 翻译润色（默认关闭，仅手动启用时联网）",
+            isOn: snapshot.cloudEnabled ?? false,
+            id: "host.settings.cloudEnabled"
+        ) { [weak self] on in
+            self?.snapshot.cloudEnabled = on
+            self?.publishChange()
+        }
+        let targets = [("en", "EN"), ("ja", "JA"), ("ko", "KO"), ("es", "ES")]
+        let targetSeg = LianaUI.segment(targets.map(\.1))
+        let currentTarget = snapshot.translationTarget ?? "en"
+        targetSeg.selectedSegmentIndex = targets.firstIndex(where: { $0.0 == currentTarget }) ?? 0
+        targetSeg.accessibilityIdentifier = "host.settings.translationTarget"
+        targetSeg.addAction(UIAction { [weak self, weak targetSeg] _ in
+            guard let self, let seg = targetSeg else { return }
+            self.snapshot.translationTarget = targets[seg.selectedSegmentIndex].0
+            self.publishChange()
+        }, for: .valueChanged)
+
+        configureField(baseURLField, placeholder: "OpenAI 兼容接口地址（https://…/v1）", text: snapshot.cloudBaseURL ?? "", id: "host.settings.baseURL")
+        configureField(modelField, placeholder: "模型名称（如 gpt-4o-mini / deepseek-chat）", text: snapshot.cloudModel ?? "", id: "host.settings.model")
+        configureField(apiKeyField, placeholder: "API Key（仅本机加密同步进钥匙串）", text: "", id: "host.settings.apiKey")
+        apiKeyField.isSecureTextEntry = true
+
+        stack.addArrangedSubview(LianaUI.card([
+            LianaUI.label("AI 与翻译供应商配置", size: 15, weight: .semibold),
+            bilingualRow,
+            targetSeg,
+            cloudRow,
+            baseURLField,
+            modelField,
+            apiKeyField,
+            LianaUI.button("保存供应商配置并同步", icon: "arrow.triangle.2.circlepath", role: .primary, id: "host.settings.saveCloud") { [weak self] in
+                guard let self else { return }
+                self.snapshot.cloudBaseURL = self.baseURLField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.snapshot.cloudModel = self.modelField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = self.apiKeyField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !key.isEmpty { self.snapshot.cloudAPIKey = key }
+                self.publishChange()
+                self.apiKeyField.text = ""
+            },
+        ], spacing: 8))
+
+        // 5. 输入设备、常用词汇与剪贴板管理
+        let phrasesManageRow = LianaActionRow(
+            title: "常用短语与词汇管理",
+            subtitle: "批量编辑常用语、导入自定义词汇并同步到键盘",
+            icon: "text.quote",
+            id: "host.settings.phrases"
+        ) { [weak self] in
+            self?.navigationController?.pushViewController(MobileToolsViewController(section: .dictionary), animated: true)
+        }
+        let devicesManageRow = LianaActionRow(
+            title: "输入设备与连接 Mac",
+            subtitle: "管理外接输入设备、局域网 E2EE 配对与跨设备剪贴板同步",
+            icon: "laptopcomputer",
+            id: "host.settings.devices"
+        ) { [weak self] in
+            self?.navigationController?.pushViewController(MobileToolsViewController(section: .sync), animated: true)
+        }
+        let vaultManageRow = LianaActionRow(
+            title: "本地密码与隐私片段",
+            subtitle: "仅存于本机钥匙串，面容 ID 解锁后可一键输入",
+            icon: "lock.shield",
+            id: "host.settings.vault"
+        ) { [weak self] in
+            self?.navigationController?.pushViewController(PasswordVaultViewController(), animated: true)
+        }
+        let clearClipboardBtn = LianaUI.button("清空当前系统剪贴板", icon: "trash", role: .utility, id: "host.settings.clearClipboard") { [weak self] in
+            UIPasteboard.general.string = ""
+            self?.statusLabel.text = "✓ 已清空当前系统剪贴板"
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        stack.addArrangedSubview(LianaUI.card([
+            LianaUI.label("设备、常用词汇与剪贴板管理", size: 15, weight: .semibold),
+            phrasesManageRow,
+            devicesManageRow,
+            vaultManageRow,
+            clearClipboardBtn,
+        ], spacing: 10))
+
+        // 6. 自定义符号页
         let defaults = ["[]{}#%^*+=", "_\\|~<>€£¥•", ".,?!'"]
         let currentRows = snapshot.symbolRows ?? defaults
         var symViews: [UIView] = [
@@ -157,59 +284,21 @@ final class KeyboardSettingsViewController: UIViewController {
         })
         stack.addArrangedSubview(LianaUI.card(symViews, spacing: 8))
 
-        // 4. 双语与云端翻译 API
-        let bilingualRow = makeToggleRow(
-            title: "双语模式（候选旁展示译文）",
-            isOn: snapshot.bilingualOn ?? false,
-            id: "host.settings.bilingual"
-        ) { [weak self] on in
-            self?.snapshot.bilingualOn = on
-            self?.publishChange()
+        // 7. 联网功能与隐私选项
+        let openSystemSettingsBtn = LianaUI.button("前往系统设置管理「完全访问」权限", icon: "hand.raised", role: .utility, id: "host.settings.privacy") {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url)
         }
-        let cloudRow = makeToggleRow(
-            title: "启用云端翻译润色",
-            isOn: snapshot.cloudEnabled ?? false,
-            id: "host.settings.cloudEnabled"
-        ) { [weak self] on in
-            self?.snapshot.cloudEnabled = on
-            self?.publishChange()
-        }
-        let targets = [("en", "EN"), ("ja", "JA"), ("ko", "KO"), ("es", "ES")]
-        let targetSeg = LianaUI.segment(targets.map(\.1))
-        let currentTarget = snapshot.translationTarget ?? "en"
-        targetSeg.selectedSegmentIndex = targets.firstIndex(where: { $0.0 == currentTarget }) ?? 0
-        targetSeg.accessibilityIdentifier = "host.settings.translationTarget"
-        targetSeg.addAction(UIAction { [weak self, weak targetSeg] _ in
-            guard let self, let seg = targetSeg else { return }
-            self.snapshot.translationTarget = targets[seg.selectedSegmentIndex].0
-            self.publishChange()
-        }, for: .valueChanged)
-
-        configureField(baseURLField, placeholder: "OpenAI 兼容接口地址（https://…/v1）", text: snapshot.cloudBaseURL ?? "", id: "host.settings.baseURL")
-        configureField(modelField, placeholder: "模型名称（如 gpt-4o-mini）", text: snapshot.cloudModel ?? "", id: "host.settings.model")
-        configureField(apiKeyField, placeholder: "API Key（仅本机同步进钥匙串）", text: "", id: "host.settings.apiKey")
-        apiKeyField.isSecureTextEntry = true
-
         stack.addArrangedSubview(LianaUI.card([
-            LianaUI.label("双语与云端翻译", size: 15, weight: .semibold),
-            bilingualRow,
-            targetSeg,
-            cloudRow,
-            baseURLField,
-            modelField,
-            apiKeyField,
-            LianaUI.button("保存翻译配置并同步", icon: "arrow.triangle.2.circlepath", role: .primary, id: "host.settings.saveCloud") { [weak self] in
-                guard let self else { return }
-                self.snapshot.cloudBaseURL = self.baseURLField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.snapshot.cloudModel = self.modelField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let key = self.apiKeyField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !key.isEmpty { self.snapshot.cloudAPIKey = key }
-                self.publishChange()
-                self.apiKeyField.text = ""
-            },
-        ], spacing: 8))
+            LianaUI.label("联网功能与隐私选项", size: 15, weight: .semibold),
+            LianaUI.label(
+                "• 拼音解码、词频学习、离线语音与剪贴板历史默认 100% 留在本机，无服务端上传。\n• 仅当你手动开启上方「云端 AI / 翻译」或主动与配对 Mac 局域网同步时才会发起网络请求。\n• 关闭系统「允许完全访问」仍可完整离线打字。",
+                size: 12, muted: true
+            ),
+            openSystemSettingsBtn,
+        ], spacing: 10))
 
-        // 5. 恢复默认
+        // 8. 恢复默认
         stack.addArrangedSubview(LianaUI.button("恢复键盘默认设置", role: .plain, id: "host.settings.resetAll") { [weak self] in
             guard let self else { return }
             self.snapshot = KeyboardConfigSnapshot(
@@ -226,13 +315,70 @@ final class KeyboardSettingsViewController: UIViewController {
                 gestureHold: 1.0,
                 inlineMarkedText: true,
                 haptics: true,
+                soundEnabled: false,
                 symbolRows: ["[]{}#%^*+=", "_\\|~<>€£¥•", ".,?!'"],
+                toolbarEntries: Self.defaultToolbarIDs,
                 bilingualOn: false,
                 translationTarget: "en",
                 cloudEnabled: false
             )
+            self.refreshToolbarButtons()
             self.publishChange()
         })
+    }
+
+    private func makeToolbarEntriesGrid() -> UIView {
+        if snapshot.toolbarEntries == nil {
+            snapshot.toolbarEntries = Self.defaultToolbarIDs
+        }
+        let stack = LianaUI.vertical(spacing: 6)
+        toolbarButtons.removeAll()
+        let items = Self.frontendToolbarOptions
+        for start in stride(from: 0, to: items.count, by: 3) {
+            let row = UIStackView()
+            row.spacing = 6
+            row.distribution = .fillEqually
+            let slice = items[start..<min(start + 3, items.count)]
+            for item in slice {
+                let b = LianaUI.button(item.title, role: .utility, id: "host.toolbar.\(item.id)") { [weak self] in
+                    self?.toggleToolbarEntry(item.id)
+                }
+                toolbarButtons[item.id] = b
+                row.addArrangedSubview(b)
+            }
+            for _ in slice.count..<3 {
+                let spacer = UIView()
+                spacer.isUserInteractionEnabled = false
+                row.addArrangedSubview(spacer)
+            }
+            stack.addArrangedSubview(row)
+        }
+        refreshToolbarButtons()
+        return stack
+    }
+
+    private func toggleToolbarEntry(_ id: String) {
+        var current = snapshot.toolbarEntries ?? Self.defaultToolbarIDs
+        if let idx = current.firstIndex(of: id) {
+            current.remove(at: idx)
+        } else {
+            guard current.count < 6 else {
+                statusLabel.text = "顶栏最多固定 6 个快捷图标，请先取消一个再添加"
+                return
+            }
+            current.append(id)
+        }
+        snapshot.toolbarEntries = current
+        refreshToolbarButtons()
+        publishChange()
+    }
+
+    private func refreshToolbarButtons() {
+        let selected = Set(snapshot.toolbarEntries ?? Self.defaultToolbarIDs)
+        for (id, btn) in toolbarButtons {
+            btn.surface = selected.contains(id) ? .primary : .utility
+        }
+        toolbarCountLabel.text = "已固定 \(selected.count) / 6 项（点按增减，实时同步到键盘顶栏）"
     }
 
     private func publishChange() {

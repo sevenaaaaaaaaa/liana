@@ -1,20 +1,25 @@
 import UIKit
 
-/// L2 键盘内功能抽屉（参考微信输入法 `IMG_1019` 从容层级）：
-/// 顶条极简（收起 + 隔空传送胶囊 + 设置），主体 4×2 大圆角方砖 + 分页点，
-/// 只放「打字当下即用」的高频操作与「定制工具栏」，复杂配置归宿主 App。
+/// L2 键盘内功能抽屉：严格遵循「前端只放互动立即可见、或互动后直接能输出的入口」。
+///
+/// - 顶条：左收起 `⌃` + 简/繁轻胶囊；右 触感/按键音即时开关 + `⚙︎` 直达宿主 App 完整设置中心；
+/// - 主体：单页 4×2 瓷砖（键盘布局 / 换皮肤 / 语音输入 / 双语翻译 / 表情 / 剪贴板 / 常用语 / 单手模式），
+///   不再在键盘前端堆砌复杂配置、滑块、设备管理或供应商表单。
 final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
     enum Action: String {
-        case voice, emoji, methodPicker, customizeToolbar
+        case voice, emoji, methodPicker, skinPicker
         case clipboard, phrases, handwriting, translate
-        case traditional, oneHanded, commands, coach
-        case adjustments, transfer, hostSettings, dismissKeyboard
+        case traditional, oneHanded, haptics, sound
+        case hostSettings, dismissKeyboard
     }
 
     struct State {
         var methodTitle: String
         var bilingualOn: Bool
         var traditional: Bool
+        var hapticsOn: Bool
+        var soundOn: Bool
+        var appearanceMode: Int
         var oneHandedTitle: String
         var currentMethod: MobileInputMethod
         var english: Bool
@@ -24,12 +29,18 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
     var onAction: ((Action) -> Void)?
     var onSelectMethod: ((MobileInputMethod) -> Void)?
     var onSelectEnglish: (() -> Void)?
+    var onSelectAppearance: ((Int) -> Void)?
+    var onSelectColorway: ((LianaColorway) -> Void)?
 
     private let pager = UIScrollView()
-    private let pageControl = UIPageControl()
     private let contentStack = UIStackView()
-    private var methodPickerView: UIView?
+    private var subOverlayView: UIView?
     private let state: State
+
+    /// 前端一键换皮肤精选配色（点选立刻换色；完整 30+ 配色画廊收口在宿主 App 设置）。
+    private static let quickColorways: [LianaColorway] = [
+        .mist, .pine, .celadon, .salt, .sakura, .matcha, .amber, .obsidian,
+    ]
 
     init(state: State) {
         self.state = state
@@ -42,7 +53,6 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func buildLayout() {
-        // 顶条：左收起 ⌃，右「定制工具栏」轻胶囊 + ⚙︎ 设置
         let header = UIView()
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
@@ -56,32 +66,46 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
         closeBtn.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        let customizeBtn = LianaPressButton(frame: .zero)
-        customizeBtn.surface = .utility
-        customizeBtn.rounded = 15
-        customizeBtn.setImage(UIImage(systemName: "slider.horizontal.below.rectangle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)), for: .normal)
-        customizeBtn.setTitle(" 定制顶栏", for: .normal)
-        customizeBtn.titleLabel?.font = LianaPalette.font(12, weight: .medium, maximum: 14)
-        customizeBtn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
-        customizeBtn.accessibilityIdentifier = "drawer.customize"
-        customizeBtn.accessibilityLabel = "定制顶栏快捷入口"
-        customizeBtn.addAction(UIAction { [weak self] _ in self?.onAction?(.customizeToolbar) }, for: .touchUpInside)
-        customizeBtn.translatesAutoresizingMaskIntoConstraints = false
+        let tradPill = makeQuickPill(
+            symbol: nil,
+            title: state.traditional ? "繁" : "简",
+            active: state.traditional,
+            id: "drawer.pill.traditional",
+            label: "切换简繁体"
+        ) { [weak self] in self?.onAction?(.traditional) }
+
+        let hapticsPill = makeQuickPill(
+            symbol: "iphone.radiowaves.left.and.right",
+            title: "触感",
+            active: state.hapticsOn,
+            id: "drawer.pill.haptics",
+            label: state.hapticsOn ? "关闭按键触感" : "开启按键触感"
+        ) { [weak self] in self?.onAction?(.haptics) }
+
+        let soundPill = makeQuickPill(
+            symbol: state.soundOn ? "speaker.wave.2.fill" : "speaker.slash",
+            title: "按键音",
+            active: state.soundOn,
+            id: "drawer.pill.sound",
+            label: state.soundOn ? "关闭按键音" : "开启按键音"
+        ) { [weak self] in self?.onAction?(.sound) }
 
         let settingsBtn = LianaPressButton(frame: .zero)
         settingsBtn.surface = .utility
         settingsBtn.rounded = 16
         settingsBtn.setImage(UIImage(systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
         settingsBtn.accessibilityIdentifier = "drawer.settings"
-        settingsBtn.accessibilityLabel = "键盘与词库设置"
+        settingsBtn.accessibilityLabel = "在松萝 App 中打开完整设置"
         settingsBtn.addAction(UIAction { [weak self] _ in self?.onAction?(.hostSettings) }, for: .touchUpInside)
         settingsBtn.translatesAutoresizingMaskIntoConstraints = false
 
         header.addSubview(closeBtn)
-        header.addSubview(customizeBtn)
+        header.addSubview(tradPill)
+        header.addSubview(hapticsPill)
+        header.addSubview(soundPill)
         header.addSubview(settingsBtn)
 
-        // 单页清爽 4×2 瓷砖区（仅保留打字当下高频实用入口，彻底告别翻页找入口）
+        // 单页清爽 4×2 瓷砖区：全员均为「点一下立刻看到变化，或点一下就能直接输出内容」的入口
         pager.isPagingEnabled = true
         pager.showsHorizontalScrollIndicator = false
         pager.contentInsetAdjustmentBehavior = .never
@@ -95,29 +119,20 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         pager.addSubview(contentStack)
 
-        let page1: [(String, String, Action, Bool)] = [
-            ("square.grid.3x3", "键盘选择", .methodPicker, false),
+        let tiles: [(String, String, Action, Bool)] = [
+            ("square.grid.3x3", "键盘布局", .methodPicker, false),
+            ("paintpalette", "换皮肤", .skinPicker, false),
+            ("waveform", "语音输入", .voice, false),
+            ("character.bubble", state.bilingualOn ? "翻译 · 开" : "双语翻译", .translate, state.bilingualOn),
             ("face.smiling", "表情", .emoji, false),
             ("doc.on.clipboard", "剪贴板", .clipboard, false),
             ("text.quote", "常用语", .phrases, false),
-            ("waveform", "语音输入", .voice, false),
-            ("pencil.and.scribble", "手写找字", .handwriting, false),
-            ("character", state.traditional ? "繁体 · 开" : "简繁切换", .traditional, state.traditional),
             ("hand.raised", state.oneHandedTitle, .oneHanded, state.oneHandedTitle != "单手模式"),
         ]
 
-        let pages = [page1]
-        for items in pages {
-            let pageView = makeTilePage(items)
-            contentStack.addArrangedSubview(pageView)
-            pageView.widthAnchor.constraint(equalTo: pager.frameLayoutGuide.widthAnchor).isActive = true
-        }
-
-        pageControl.numberOfPages = pages.count
-        pageControl.currentPage = 0
-        pageControl.isHidden = pages.count <= 1
-        pageControl.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(pageControl)
+        let pageView = makeTilePage(tiles)
+        contentStack.addArrangedSubview(pageView)
+        pageView.widthAnchor.constraint(equalTo: pager.frameLayoutGuide.widthAnchor).isActive = true
 
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -130,14 +145,22 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
             closeBtn.widthAnchor.constraint(equalToConstant: 32),
             closeBtn.heightAnchor.constraint(equalToConstant: 32),
 
+            tradPill.leadingAnchor.constraint(equalTo: closeBtn.trailingAnchor, constant: 6),
+            tradPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            tradPill.heightAnchor.constraint(equalToConstant: 30),
+
             settingsBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             settingsBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             settingsBtn.widthAnchor.constraint(equalToConstant: 32),
             settingsBtn.heightAnchor.constraint(equalToConstant: 32),
 
-            customizeBtn.trailingAnchor.constraint(equalTo: settingsBtn.leadingAnchor, constant: -8),
-            customizeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            customizeBtn.heightAnchor.constraint(equalToConstant: 30),
+            soundPill.trailingAnchor.constraint(equalTo: settingsBtn.leadingAnchor, constant: -6),
+            soundPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            soundPill.heightAnchor.constraint(equalToConstant: 30),
+
+            hapticsPill.trailingAnchor.constraint(equalTo: soundPill.leadingAnchor, constant: -6),
+            hapticsPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            hapticsPill.heightAnchor.constraint(equalToConstant: 30),
 
             pager.leadingAnchor.constraint(equalTo: leadingAnchor),
             pager.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -149,11 +172,33 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
             contentStack.topAnchor.constraint(equalTo: pager.contentLayoutGuide.topAnchor),
             contentStack.bottomAnchor.constraint(equalTo: pager.contentLayoutGuide.bottomAnchor),
             contentStack.heightAnchor.constraint(equalTo: pager.frameLayoutGuide.heightAnchor),
-
-            pageControl.centerXAnchor.constraint(equalTo: centerXAnchor),
-            pageControl.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            pageControl.heightAnchor.constraint(equalToConstant: 4),
         ])
+    }
+
+    private func makeQuickPill(
+        symbol: String?,
+        title: String,
+        active: Bool,
+        id: String,
+        label: String,
+        action: @escaping () -> Void
+    ) -> LianaPressButton {
+        let btn = LianaPressButton(frame: .zero)
+        btn.surface = active ? .primary : .utility
+        btn.rounded = 15
+        if let symbol {
+            btn.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)), for: .normal)
+            btn.setTitle(" " + title, for: .normal)
+        } else {
+            btn.setTitle(title, for: .normal)
+        }
+        btn.titleLabel?.font = LianaPalette.font(12, weight: .medium, maximum: 14)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        btn.accessibilityIdentifier = id
+        btn.accessibilityLabel = label
+        btn.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        return btn
     }
 
     private func makeTilePage(_ items: [(String, String, Action, Bool)]) -> UIView {
@@ -212,18 +257,21 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
         ])
 
         tile.addAction(UIAction { [weak self] _ in
-            if action == .methodPicker {
+            switch action {
+            case .methodPicker:
                 self?.showInlineMethodPicker()
-            } else {
+            case .skinPicker:
+                self?.showInlineSkinPicker()
+            default:
                 self?.onAction?(action)
             }
         }, for: .touchUpInside)
         return tile
     }
 
-    /// 点「键盘选择」原地切换 2×4 方案网格（九宫格 / 全拼 / 双拼 / 五笔 / 手写 / 英文）。
+    /// 点「键盘布局」原地切换 2×4 方案网格（九宫格 / 全拼 / 双拼 / 五笔 / 手写 / 英文）。
     func showInlineMethodPicker() {
-        methodPickerView?.removeFromSuperview()
+        subOverlayView?.removeFromSuperview()
         let overlay = UIView()
         overlay.backgroundColor = LianaTheme.bg
         overlay.accessibilityIdentifier = "drawer.methodPicker"
@@ -239,12 +287,12 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
         let back = LianaPressButton(frame: .zero)
         back.surface = .plain
         back.setImage(UIImage(systemName: "chevron.left"), for: .normal)
-        back.setTitle(" 键盘选择", for: .normal)
+        back.setTitle(" 键盘布局", for: .normal)
         back.titleLabel?.font = LianaPalette.font(14, weight: .semibold, maximum: 16)
         back.accessibilityIdentifier = "drawer.method.back"
         back.addAction(UIAction { [weak overlay, weak self] _ in
             overlay?.removeFromSuperview()
-            self?.methodPickerView = nil
+            self?.subOverlayView = nil
         }, for: .touchUpInside)
         back.translatesAutoresizingMaskIntoConstraints = false
         overlay.addSubview(back)
@@ -294,16 +342,135 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
             grid.topAnchor.constraint(equalTo: back.bottomAnchor, constant: 6),
             grid.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -10),
         ])
-        methodPickerView = overlay
+        subOverlayView = overlay
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        let w = max(1, scrollView.bounds.width)
-        pageControl.currentPage = Int((scrollView.contentOffset.x / w).rounded())
-    }
+    /// 点「换皮肤」原地即时切换浅/深色与精选配色（点一下键盘当场变色），完整画廊与动效在宿主 App。
+    func showInlineSkinPicker() {
+        subOverlayView?.removeFromSuperview()
+        let overlay = UIView()
+        overlay.backgroundColor = LianaTheme.bg
+        overlay.accessibilityIdentifier = "drawer.skinPicker"
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
 
-    @objc private func onPageChanged() {
-        let x = CGFloat(pageControl.currentPage) * pager.bounds.width
-        pager.setContentOffset(CGPoint(x: x, y: 0), animated: LianaMotion.enabled)
+        let back = LianaPressButton(frame: .zero)
+        back.surface = .plain
+        back.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        back.setTitle(" 换皮肤", for: .normal)
+        back.titleLabel?.font = LianaPalette.font(14, weight: .semibold, maximum: 16)
+        back.accessibilityIdentifier = "drawer.skin.back"
+        back.addAction(UIAction { [weak overlay, weak self] _ in
+            overlay?.removeFromSuperview()
+            self?.subOverlayView = nil
+        }, for: .touchUpInside)
+        back.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(back)
+
+        let moreBtn = LianaPressButton(frame: .zero)
+        moreBtn.surface = .plain
+        moreBtn.setTitle("更多配色 ↗", for: .normal)
+        moreBtn.titleLabel?.font = LianaPalette.font(12, weight: .medium, maximum: 14)
+        moreBtn.accessibilityIdentifier = "drawer.skin.more"
+        moreBtn.addAction(UIAction { [weak self] _ in self?.onAction?(.hostSettings) }, for: .touchUpInside)
+        moreBtn.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(moreBtn)
+
+        let modeSeg = LianaUI.segment(["跟随系统", "浅色", "深色"])
+        modeSeg.selectedSegmentIndex = min(2, max(0, state.appearanceMode))
+        modeSeg.accessibilityIdentifier = "drawer.skin.appearance"
+        modeSeg.translatesAutoresizingMaskIntoConstraints = false
+        modeSeg.addAction(UIAction { [weak self, weak modeSeg] _ in
+            guard let self, let modeSeg else { return }
+            self.onSelectAppearance?(modeSeg.selectedSegmentIndex)
+        }, for: .valueChanged)
+        overlay.addSubview(modeSeg)
+
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.spacing = 6
+        grid.distribution = .fillEqually
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(grid)
+
+        let activeColorway = LianaPalette.colorway
+        let items = Self.quickColorways
+        for rowStart in stride(from: 0, to: items.count, by: 4) {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = 8
+            row.distribution = .fillEqually
+            for colorway in items[rowStart..<min(rowStart + 4, items.count)] {
+                let selected = colorway == activeColorway
+                let btn = LianaPressButton(frame: .zero)
+                btn.surface = selected ? .primary : .utility
+                btn.rounded = 10
+                btn.accessibilityIdentifier = "drawer.skin." + colorway.rawValue
+                btn.accessibilityLabel = colorway.title
+
+                let dot = UIView()
+                dot.isUserInteractionEnabled = false
+                dot.backgroundColor = UIColor { traits in
+                    colorway.color(.primary, dark: traits.userInterfaceStyle == .dark)
+                }
+                dot.layer.cornerRadius = 6
+                dot.layer.borderWidth = 1
+                dot.layer.borderColor = UIColor.white.withAlphaComponent(0.6).cgColor
+                dot.translatesAutoresizingMaskIntoConstraints = false
+
+                let name = UILabel()
+                name.text = colorway.title
+                name.font = LianaPalette.font(11, weight: selected ? .semibold : .medium, maximum: 13)
+                name.textColor = selected ? LianaPalette.onPrimary : LianaPalette.ink
+                name.textAlignment = .center
+                name.isUserInteractionEnabled = false
+                name.translatesAutoresizingMaskIntoConstraints = false
+
+                btn.addSubview(dot)
+                btn.addSubview(name)
+                NSLayoutConstraint.activate([
+                    dot.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
+                    dot.centerYAnchor.constraint(equalTo: btn.centerYAnchor, constant: -8),
+                    dot.widthAnchor.constraint(equalToConstant: 12),
+                    dot.heightAnchor.constraint(equalToConstant: 12),
+                    name.topAnchor.constraint(equalTo: dot.bottomAnchor, constant: 3),
+                    name.leadingAnchor.constraint(equalTo: btn.leadingAnchor, constant: 2),
+                    name.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -2),
+                ])
+
+                btn.addAction(UIAction { [weak self] _ in
+                    self?.onSelectColorway?(colorway)
+                }, for: .touchUpInside)
+                row.addArrangedSubview(btn)
+            }
+            grid.addArrangedSubview(row)
+        }
+
+        NSLayoutConstraint.activate([
+            back.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 10),
+            back.topAnchor.constraint(equalTo: overlay.topAnchor, constant: 2),
+            back.heightAnchor.constraint(equalToConstant: 32),
+
+            moreBtn.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -10),
+            moreBtn.centerYAnchor.constraint(equalTo: back.centerYAnchor),
+            moreBtn.heightAnchor.constraint(equalToConstant: 32),
+
+            modeSeg.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 10),
+            modeSeg.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -10),
+            modeSeg.topAnchor.constraint(equalTo: back.bottomAnchor, constant: 4),
+            modeSeg.heightAnchor.constraint(equalToConstant: 30),
+
+            grid.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 10),
+            grid.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -10),
+            grid.topAnchor.constraint(equalTo: modeSeg.bottomAnchor, constant: 8),
+            grid.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -8),
+        ])
+        subOverlayView = overlay
     }
 }

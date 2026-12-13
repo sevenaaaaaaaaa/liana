@@ -140,6 +140,26 @@ final class ViewController: UIViewController, UITextViewDelegate {
     func openToolsFromKeyboard() {
         presentSheet(KeyboardSettingsViewController())
     }
+
+    /// 键盘跳转到主 App「词库管理」页（下载/导入词库）。
+    func openDictsFromKeyboard() {
+        presentSheet(DictManagerViewController())
+    }
+
+    /// 键盘跳转到主 App「常用短语管理」页。
+    func openPhrasesFromKeyboard() {
+        presentSheet(MobileToolsViewController(section: .dictionary))
+    }
+
+    /// 键盘跳转到主 App「外接输入设备与连接 Mac」管理页。
+    func openDevicesFromKeyboard() {
+        presentSheet(MobileToolsViewController(section: .sync))
+    }
+
+    /// 键盘跳转到主 App「实用工具」一级页。
+    func openUtilitiesFromKeyboard() {
+        presentSheet(MobileToolsHomeViewController())
+    }
     private func presentSheet(_ controller: UIViewController) {
         let show = { [weak self] in
             guard let self else { return }

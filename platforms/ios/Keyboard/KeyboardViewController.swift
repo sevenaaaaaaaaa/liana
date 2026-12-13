@@ -166,6 +166,7 @@ class KeyboardViewController: UIInputViewController {
     private var translationConfig = TranslationConfigStore.load()
     private var translationKey = TranslationConfigStore.apiKey()
     private var hapticsEnabled = UserDefaults.standard.object(forKey: "keyboard.haptics") as? Bool ?? true
+    private var soundEnabled = UserDefaults.standard.object(forKey: "keyboard.sound") as? Bool ?? false
     private var modeButton: UIButton!
     private var tradButton: UIButton!
     private var backspaceButtons: [UIButton] = []
@@ -334,6 +335,10 @@ class KeyboardViewController: UIInputViewController {
         if let haptics = s.haptics {
             hapticsEnabled = haptics
             UserDefaults.standard.set(haptics, forKey: "keyboard.haptics")
+        }
+        if let sound = s.soundEnabled {
+            soundEnabled = sound
+            UserDefaults.standard.set(sound, forKey: "keyboard.sound")
         }
         if let rows = s.symbolRows {
             preferences.symbolRows = KeyboardSymbols.sanitize(rows)
@@ -898,7 +903,9 @@ class KeyboardViewController: UIInputViewController {
             return false
         }
         area.onKeyTouchDown = { [weak self] _ in
-            if self?.hapticsEnabled == true { self?.hapticLight.impactOccurred(intensity: 0.35) }
+            guard let self else { return }
+            if self.hapticsEnabled { self.hapticLight.impactOccurred(intensity: 0.35) }
+            if self.soundEnabled { UIDevice.current.playInputClick() }
         }
         area.onBackspaceRepeat = { [weak self] in
             self?.onBackspace()
@@ -1446,6 +1453,8 @@ class KeyboardViewController: UIInputViewController {
             (layoutEntry, adjustmentPanel != nil || symbolPresetsPanel != nil),
             (toolbarButtonsByEntry[.translate], BilingualSettings.isOn),
             (toolbarButtonsByEntry[.traditional], traditional),
+            (toolbarButtonsByEntry[.haptics], hapticsEnabled),
+            (toolbarButtonsByEntry[.sound], soundEnabled),
         ]
         for (button, active) in states {
             guard let button, button.isSelected != active else { continue }
@@ -1519,6 +1528,8 @@ class KeyboardViewController: UIInputViewController {
             refreshTranslation()
             syncToolbarState()
             showGestureHint(BilingualSettings.isOn ? "双语翻译已开" : "双语翻译已关")
+        case .skin:
+            toggleDrawer(openSkinPicker: true)
         case .fileTransfer:
             activePanelEntryID = "file.open"
             receiveFromDock()
@@ -1532,11 +1543,31 @@ class KeyboardViewController: UIInputViewController {
             showGestureHint(traditional ? "已切为繁体" : "已切为简体")
         case .oneHanded:
             cycleOneHandedMode()
+        case .haptics:
+            toggleHaptics()
+        case .sound:
+            toggleSound()
         case .commands:
             toggleCommands()
         case .settings:
-            toggleAdjustments()
+            openHostSettings()
         }
+    }
+
+    private func toggleHaptics() {
+        hapticsEnabled.toggle()
+        UserDefaults.standard.set(hapticsEnabled, forKey: "keyboard.haptics")
+        if hapticsEnabled { hapticLight.impactOccurred(intensity: 0.5) }
+        syncToolbarState()
+        showGestureHint(hapticsEnabled ? "按键触感已开" : "按键触感已关")
+    }
+
+    private func toggleSound() {
+        soundEnabled.toggle()
+        UserDefaults.standard.set(soundEnabled, forKey: "keyboard.sound")
+        if soundEnabled { UIDevice.current.playInputClick() }
+        syncToolbarState()
+        showGestureHint(soundEnabled ? "按键音已开" : "按键音已关")
     }
 
     private func oneHandedTitle() -> String {
@@ -1561,10 +1592,11 @@ class KeyboardViewController: UIInputViewController {
         applyPreferences()
     }
 
-    /// 展开或收起 L2 键盘抽屉（4×2 分页瓷砖 + 键盘选择 + 定制工具栏）。
-    private func toggleDrawer(openMethodPicker: Bool = false) {
+    /// 展开或收起 L2 键盘抽屉：全员均为「互动立即可见 / 直接输出」的高频入口，
+    /// 复杂配置（词库下载导入、尺寸字体、AI/翻译供应商、联网与隐私、设备与短语管理）统一跳转宿主 App。
+    private func toggleDrawer(openMethodPicker: Bool = false, openSkinPicker: Bool = false) {
         closeGesturePanel()
-        if drawerPanel != nil, !openMethodPicker {
+        if drawerPanel != nil, !openMethodPicker, !openSkinPicker {
             dismissOverlayPanels(animated: true)
             syncToolbarState()
             return
@@ -1574,6 +1606,9 @@ class KeyboardViewController: UIInputViewController {
             methodTitle: method.title,
             bilingualOn: BilingualSettings.isOn,
             traditional: traditional,
+            hapticsOn: hapticsEnabled,
+            soundOn: soundEnabled,
+            appearanceMode: min(2, max(0, UserDefaults.standard.integer(forKey: "keyboard.appearance"))),
             oneHandedTitle: oneHandedTitle(),
             currentMethod: method,
             english: english
@@ -1589,6 +1624,20 @@ class KeyboardViewController: UIInputViewController {
             self?.closeActivePanel()
             self?.chooseEnglish()
         }
+        panel.onSelectAppearance = { [weak self] mode in
+            guard let self else { return }
+            UserDefaults.standard.set(mode, forKey: "keyboard.appearance")
+            self.applyAppearance(animated: true)
+            self.toggleDrawer(openSkinPicker: true)
+        }
+        panel.onSelectColorway = { [weak self] colorway in
+            guard let self else { return }
+            LianaPalette.colorway = colorway
+            self.applyAppearance(animated: true)
+            self.rebuildKeyboardIfNeeded(animated: false)
+            self.showGestureHint("已切换皮肤：\(colorway.title)")
+            self.toggleDrawer(openSkinPicker: true)
+        }
         panel.onAction = { [weak self] action in
             guard let self else { return }
             switch action {
@@ -1598,10 +1647,8 @@ class KeyboardViewController: UIInputViewController {
             case .emoji:
                 self.activePanelEntryID = "faces.open"
                 self.openTools(section: 1)
-            case .methodPicker:
+            case .methodPicker, .skinPicker:
                 break
-            case .customizeToolbar:
-                self.openToolbarCustomizer()
             case .clipboard:
                 self.toggleClipboard()
             case .phrases:
@@ -1624,15 +1671,14 @@ class KeyboardViewController: UIInputViewController {
                 self.cycleOneHandedMode()
                 self.toggleDrawer()
                 self.toggleDrawer()
-            case .commands:
-                self.toggleCommands()
-            case .coach:
-                self.showCoachPanel()
-            case .adjustments:
-                self.toggleAdjustments()
-            case .transfer:
-                self.activePanelEntryID = "file.open"
-                self.receiveFromDock()
+            case .haptics:
+                self.toggleHaptics()
+                self.toggleDrawer()
+                self.toggleDrawer()
+            case .sound:
+                self.toggleSound()
+                self.toggleDrawer()
+                self.toggleDrawer()
             case .hostSettings:
                 self.openHostSettings()
             case .dismissKeyboard:
@@ -1642,6 +1688,7 @@ class KeyboardViewController: UIInputViewController {
         }
         installPanel(panel, kind: .drawer)
         if openMethodPicker { panel.showInlineMethodPicker() }
+        else if openSkinPicker { panel.showInlineSkinPicker() }
     }
 
     /// 打开前端「定制工具栏」面板：增删与拖拽改序实时同步到 L1 顶栏并落盘。
@@ -1662,11 +1709,22 @@ class KeyboardViewController: UIInputViewController {
         installPanel(panel, kind: .customizer)
     }
 
-    /// 优先跳宿主 App 完整设置页；未开完全访问或系统拒绝时平滑退回到键盘内轻设置，绝不闪退。
-    private func openHostSettings() {
-        KeyboardHostURLOpener.open(urlString: "liana://settings", from: self) { [weak self] opened in
+    /// 安全跳转到宿主 App 指定管理页；若未开完全访问或系统拒绝，平滑回退到键盘内轻量设置入口卡。
+    private func openHostRoute(_ route: String, fallback: (() -> Void)? = nil) {
+        KeyboardHostURLOpener.open(urlString: "liana://\(route)", from: self) { [weak self] opened in
             guard let self, !opened else { return }
-            self.toggleAdjustments()
+            if let fallback {
+                fallback()
+            } else {
+                self.showGestureHint("请打开松萝 App 进行完整管理与配置")
+            }
+        }
+    }
+
+    /// 优先跳宿主 App 完整设置页；未开完全访问或系统拒绝时平滑退回到键盘内轻导引卡，绝不闪退。
+    private func openHostSettings() {
+        openHostRoute("settings") { [weak self] in
+            self?.toggleAdjustments()
         }
     }
 
@@ -2148,6 +2206,9 @@ class KeyboardViewController: UIInputViewController {
         installPanel(panel, kind: .symbolPresets)
     }
 
+    /// 键盘内轻量设置导引卡：所有复杂重配置（尺寸滑块、字号、AI/翻译供应商、词库导入、
+    /// 联网与隐私选项、输入设备与短语管理）均已收口至宿主 App 设置中心；
+    /// 键盘前端仅保留直达宿主 App 的入口与 3 个立即可见/可感的轻开关（外观 / 触感 / 按键音）。
     private func toggleAdjustments() {
         closeGesturePanel()
         if drawerPanel != nil || customizerPanel != nil || adjustmentPanel != nil {
@@ -2157,159 +2218,80 @@ class KeyboardViewController: UIInputViewController {
         }
         dismissOverlayPanels()
         let panel = UIView(); panel.backgroundColor = LianaTheme.bg; adjustmentPanel = panel; installPanel(panel, kind: .adjustments)
-        let title = LianaUI.label("布局与手感", size: 15, weight: .semibold)
-        let reset = LianaUI.button("重置", role: .plain, id: "layout.reset") { [weak self] in
-            guard let self else { return }
-            self.preferences = KeyboardPreferences(); self.hapticsEnabled = true
-            UserDefaults.standard.set(true, forKey: "keyboard.haptics")
-            UserDefaults.standard.set(0, forKey: "keyboard.appearance")
-            self.applyAppearance(animated: true); self.rebuildEntryDock(); self.applyPreferences()
-            self.dismissOverlayPanels(animated: false); self.toggleAdjustments()
-        }
-        reset.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        let title = LianaUI.label("设置与管理", size: 15, weight: .semibold)
         let done = toolbarButton("xmark", label: "返回键盘", id: "layout.done")
         done.widthAnchor.constraint(equalToConstant: 44).isActive = true
         done.addAction(UIAction { [weak self] _ in self?.toggleAdjustments() }, for: .touchUpInside)
-        let head = UIStackView(arrangedSubviews: [title, reset, done]); head.alignment = .center; head.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(head)
-        NSLayoutConstraint.activate([head.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),head.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -6),head.topAnchor.constraint(equalTo: panel.topAnchor),head.heightAnchor.constraint(equalToConstant: 48)])
-        let scroll = UIScrollView(); scroll.contentInsetAdjustmentBehavior = .never; scroll.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(scroll)
-        NSLayoutConstraint.activate([scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor),scroll.topAnchor.constraint(equalTo: head.bottomAnchor),scroll.bottomAnchor.constraint(equalTo: panel.bottomAnchor)])
-        let stack = LianaUI.vertical(spacing: 12); stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -24)])
-        // 重型配置（30+ 配色、动效、精细滑块、符号表、云端翻译 API）已收敛至宿主 App，
-        // 键盘前端仅保留首屏高频轻开关；点击直达 `liana://settings` 改完自动静默同步回键盘。
-        stack.addArrangedSubview(LianaUI.button("在松萝 App 中打开完整设置", icon: "arrow.up.forward.app", role: .primary, id: "layout.openHost") { [weak self] in
-            self?.openHostSettings()
-        })
+        let head = UIStackView(arrangedSubviews: [title, UIView(), done]); head.alignment = .center; head.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(head)
+        NSLayoutConstraint.activate([
+            head.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
+            head.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -6),
+            head.topAnchor.constraint(equalTo: panel.topAnchor),
+            head.heightAnchor.constraint(equalToConstant: 40),
+        ])
 
-        let theme = LianaUI.segment(["跟随系统", "雾白", "石墨黑"])
+        let scroll = UIScrollView(); scroll.contentInsetAdjustmentBehavior = .never; scroll.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: head.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+        ])
+        let stack = LianaUI.vertical(spacing: 10); stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -14),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -24),
+        ])
+
+        // 1. 立即可见/可感的轻开关（外观 / 触感 / 按键音）
+        let theme = LianaUI.segment(["跟随系统", "浅色", "深色"])
         theme.selectedSegmentIndex = min(2, max(0, UserDefaults.standard.integer(forKey: "keyboard.appearance")))
         theme.accessibilityLabel = "键盘主题"; theme.accessibilityIdentifier = "layout.appearance"
         theme.addAction(UIAction { [weak self, weak theme] _ in
             guard let self, let theme else { return }
-            UserDefaults.standard.set(theme.selectedSegmentIndex, forKey: "keyboard.appearance"); self.applyAppearance(animated: true)
-        }, for: .valueChanged); stack.addArrangedSubview(theme)
+            UserDefaults.standard.set(theme.selectedSegmentIndex, forKey: "keyboard.appearance")
+            self.applyAppearance(animated: true)
+        }, for: .valueChanged)
+        stack.addArrangedSubview(theme)
 
-        let presets = UIStackView(); presets.spacing = 8; presets.distribution = .fillEqually
-        for (index, name) in ["标准", "单手", "宽松"].enumerated() {
-            let preset = LianaUI.button(name, role: .utility, id: "layout.preset.\(index)") { [weak self] in
-                guard let self else { return }
-                self.preferences.width = index == 1 ? 0.86 : 1
-                self.preferences.alignment = index == 1 ? 1 : 0.5
-                self.preferences.keyHeight = index == 2 ? 54 : 46
-                self.preferences.candidateFont = index == 2 ? 18 : 17
-                self.applyPreferences()
-            }; presets.addArrangedSubview(preset)
+        let hapticsBtn = LianaUI.button(hapticsEnabled ? "触感反馈 · 开" : "触感反馈 · 关", icon: "iphone.radiowaves.left.and.right", role: hapticsEnabled ? .primary : .utility, id: "layout.haptics") { [weak self] in
+            self?.toggleHaptics()
+            self?.dismissOverlayPanels(animated: false)
+            self?.toggleAdjustments()
         }
-        stack.addArrangedSubview(presets)
-        let nineKey = LianaUI.segment(NineKeyLayout.allCases.map(\.title))
-        nineKey.selectedSegmentIndex = max(0, NineKeyLayout.allCases.firstIndex(of: preferences.nineKeyLayout) ?? 0)
-        nineKey.accessibilityLabel = "九键布局"; nineKey.accessibilityIdentifier = "layout.ninekey"
-        nineKey.addAction(UIAction { [weak self, weak nineKey] _ in
-            guard let self, let nineKey else { return }
-            let layouts = NineKeyLayout.allCases
-            let index = min(layouts.count - 1, max(0, nineKey.selectedSegmentIndex))
-            guard layouts[index] != self.preferences.nineKeyLayout else { return }
-            self.preferences.nineKeyLayout = layouts[index]
-            self.preferences.save()
-            self.applyPreferences(persist: false)
-        }, for: .valueChanged)
-        stack.addArrangedSubview(nineKey)
-        let feedback = UISwitch(); feedback.isOn = hapticsEnabled; feedback.onTintColor = LianaPalette.primary
-        feedback.accessibilityIdentifier = "layout.haptics"; feedback.accessibilityLabel = "按键触感反馈"
-        feedback.addAction(UIAction { [weak self, weak feedback] _ in
-            guard let self, let feedback else { return }
-            self.hapticsEnabled = feedback.isOn; UserDefaults.standard.set(feedback.isOn, forKey: "keyboard.haptics")
-        }, for: .valueChanged)
-        let feedbackRow = UIStackView(arrangedSubviews: [LianaUI.label("按键触感", size: 14),feedback]); feedbackRow.alignment = .center; feedbackRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true; stack.addArrangedSubview(feedbackRow)
-        let markedSwitch = UISwitch(); markedSwitch.isOn = preferences.inlineMarkedText; markedSwitch.onTintColor = LianaPalette.primary
-        markedSwitch.accessibilityIdentifier = "layout.markedText"; markedSwitch.accessibilityLabel = "输入框内联拼音（游戏等异常输入框可关闭）"
-        markedSwitch.addAction(UIAction { [weak self, weak markedSwitch] _ in
-            guard let self, let markedSwitch else { return }
-            self.preferences.inlineMarkedText = markedSwitch.isOn
-            if !markedSwitch.isOn { self.clearMarkedTextIfNeeded() }
-            self.applyPreferences()
-        }, for: .valueChanged)
-        let markedRow = UIStackView(arrangedSubviews: [LianaUI.label("输入框内联拼音", size: 14), markedSwitch]); markedRow.alignment = .center; markedRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true; stack.addArrangedSubview(markedRow)
-        let advanced = LianaUI.vertical(spacing: 12); advanced.isHidden = true
-        let advancedButton = LianaUI.button("键盘内本地微调（离线兜底）", icon: "slider.horizontal.3", role: .plain, id: "layout.advanced") { [weak advanced] in
-            advanced?.isHidden.toggle()
-        }; stack.addArrangedSubview(advancedButton); stack.addArrangedSubview(advanced)
-        // 重型配色/动效/双语/符号表收进折叠区作离线兜底，主路径走上方宿主 App 完整设置。
-        advanced.addArrangedSubview(LianaUI.label("配色", size: 14, weight: .semibold))
-        advanced.addArrangedSubview(ColorwayGrid { [weak self] in
-            self?.applyAppearance(animated: true)
-            self?.rebuildKeyboardIfNeeded(animated: true)
+        let soundBtn = LianaUI.button(soundEnabled ? "按键音 · 开" : "按键音 · 关", icon: soundEnabled ? "speaker.wave.2.fill" : "speaker.slash", role: soundEnabled ? .primary : .utility, id: "layout.sound") { [weak self] in
+            self?.toggleSound()
+            self?.dismissOverlayPanels(animated: false)
+            self?.toggleAdjustments()
+        }
+        let feedbackRow = UIStackView(arrangedSubviews: [hapticsBtn, soundBtn])
+        feedbackRow.axis = .horizontal; feedbackRow.spacing = 8; feedbackRow.distribution = .fillEqually
+        stack.addArrangedSubview(feedbackRow)
+
+        // 2. 复杂配置统一收口到宿主 App
+        stack.addArrangedSubview(LianaUI.label(
+            "词库导入与下载、字体与尺寸、AI 与翻译供应商、联网与隐私选项、外接输入设备、常用短语与剪贴板管理均在「松萝输入法」App 中统一配置。",
+            size: 12, muted: true
+        ))
+        stack.addArrangedSubview(LianaUI.button("打开松萝 App 完整设置", icon: "arrow.up.forward.app", role: .primary, id: "layout.openHost") { [weak self] in
+            self?.openHostRoute("settings")
         })
-        advanced.addArrangedSubview(LianaUI.label("点击特效", size: 14, weight: .semibold))
-        advanced.addArrangedSubview(EffectGrid())
-        let bilingualState = BilingualSettings.isOn ? "开" : "关"
-        advanced.addArrangedSubview(LianaUI.button("双语模式 · " + bilingualState, icon: "character.bubble", role: .utility, id: "layout.bilingual") { [weak self] in
-            guard let self else { return }
-            BilingualSettings.isOn.toggle()
-            self.refreshTranslation()
-            self.toggleAdjustments(); self.toggleAdjustments()
-        })
-        advanced.addArrangedSubview(LianaUI.button("符号页 · 自定义", icon: "textformat.abc", role: .utility, id: "layout.symbols") { [weak self] in
-            self?.editSymbolRows()
-        })
-        let script = LianaUI.segment(["简体", "繁体"]); script.selectedSegmentIndex = traditional ? 1 : 0; script.accessibilityLabel = "输出字形"
-        script.addAction(UIAction { [weak self, weak script] _ in
-            guard let self, let script else { return }; if (script.selectedSegmentIndex == 1) != self.traditional { self.onTraditionalToggle() }
-        }, for: .valueChanged); advanced.addArrangedSubview(script)
-        advanced.addArrangedSubview(LianaUI.label("拖动顶部工具组，也可调整高度与位置。", size: 12, muted: true))
-        let fields: [(String, String, WritableKeyPath<KeyboardPreferences, Double>, ClosedRange<Float>, Float)] = [
-            ("按键高度", "height", \.keyHeight, 44...64, 2),
-            ("键盘宽度", "width", \.width, 0.78...1, 0.02),
-            ("左右位置", "alignment", \.alignment, 0...1, 0.1),
-            ("候选字号", "font", \.candidateFont, 14...24, 1),
-            ("底部留白", "padding", \.bottomPadding, 0...24, 2),
-            ("工具位置", "entry", \.entryPosition, 0...1, 0.1),
-        ]
-        for (name, id, path, range, step) in fields {
-            let value = LianaUI.label("", size: 13, weight: .medium)
-            let slider = UISlider(); slider.tintColor = LianaPalette.ink
-            slider.minimumValue = range.lowerBound; slider.maximumValue = range.upperBound; slider.value = Float(preferences[keyPath: path])
-            slider.accessibilityLabel = name; slider.accessibilityIdentifier = "layout." + id
-            let update: () -> Void = { [weak self, weak slider, weak value] in
-                guard let self, let slider else { return }
-                self.preferences[keyPath: path] = Double(slider.value); self.applyPreferences()
-                value?.text = name + "  " + String(Int((slider.value * (range.upperBound <= 1 ? 100 : 1)).rounded())) + (range.upperBound <= 1 ? "%" : " pt")
-            }
-            value.text = name + "  " + String(Int((slider.value * (range.upperBound <= 1 ? 100 : 1)).rounded())) + (range.upperBound <= 1 ? "%" : " pt")
-            slider.addAction(UIAction { _ in update() }, for: .valueChanged); advanced.addArrangedSubview(value)
-            let row = UIStackView(); row.spacing = 8; row.alignment = .center
-            for direction in [-1, 1] {
-                let button = toolbarButton(direction < 0 ? "minus" : "plus", label: (direction < 0 ? "减少" : "增加") + name, id: "layout." + id + (direction < 0 ? ".minus" : ".plus"))
-                button.widthAnchor.constraint(equalToConstant: 44).isActive = true; button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-                button.addAction(UIAction { [weak slider] _ in guard let slider else { return }; slider.value += Float(direction) * step; update() }, for: .touchUpInside)
-                row.addArrangedSubview(button); if direction < 0 { row.addArrangedSubview(slider) }
-            }; advanced.addArrangedSubview(row)
+
+        let dictsBtn = LianaUI.button("词库管理", icon: "books.vertical", role: .utility, id: "layout.openDicts") { [weak self] in
+            self?.openHostRoute("dicts")
         }
-        // 长按滑动手势的前置时长（删除键清空固定 3 秒，不在此调节）。
-        let holdValue = LianaUI.label("", size: 13, weight: .medium)
-        let holdSlider = UISlider(); holdSlider.tintColor = LianaPalette.ink
-        holdSlider.minimumValue = 0.5; holdSlider.maximumValue = 2; holdSlider.value = Float(preferences.gestureHold)
-        holdSlider.accessibilityLabel = "手势长按时长"; holdSlider.accessibilityIdentifier = "layout.hold"
-        let holdText: () -> String = { "手势长按  " + String(format: "%.1f", Double(holdSlider.value)) + " s" }
-        holdValue.text = holdText()
-        let holdUpdate: () -> Void = { [weak self, weak holdValue] in
-            guard let self else { return }
-            self.preferences.gestureHold = Double(holdSlider.value)
-            holdValue?.text = holdText()
-            self.applyPreferences()
+        let phrasesBtn = LianaUI.button("常用短语", icon: "text.quote", role: .utility, id: "layout.openPhrases") { [weak self] in
+            self?.openHostRoute("phrases")
         }
-        holdSlider.addAction(UIAction { _ in holdUpdate() }, for: .valueChanged)
-        advanced.addArrangedSubview(holdValue)
-        let holdRow = UIStackView(); holdRow.spacing = 8; holdRow.alignment = .center
-        for direction in [-1, 1] {
-            let button = toolbarButton(direction < 0 ? "minus" : "plus", label: (direction < 0 ? "减少" : "增加") + "手势长按", id: "layout.hold" + (direction < 0 ? ".minus" : ".plus"))
-            button.widthAnchor.constraint(equalToConstant: 44).isActive = true; button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-            button.addAction(UIAction { [weak holdSlider] _ in guard let holdSlider else { return }; holdSlider.value += Float(direction) * 0.1; holdUpdate() }, for: .touchUpInside)
-            holdRow.addArrangedSubview(button); if direction < 0 { holdRow.addArrangedSubview(holdSlider) }
+        let devicesBtn = LianaUI.button("设备与同步", icon: "laptopcomputer", role: .utility, id: "layout.openDevices") { [weak self] in
+            self?.openHostRoute("devices")
         }
-        advanced.addArrangedSubview(holdRow)
-        advanced.addArrangedSubview(LianaUI.label("按住后滑动：数字键上滑选字、下滑短语、左右移光标；回车下滑换行；删除键 3 秒上滑清空。", size: 12, muted: true))
+        let jumpRow = UIStackView(arrangedSubviews: [dictsBtn, phrasesBtn, devicesBtn])
+        jumpRow.axis = .horizontal; jumpRow.spacing = 8; jumpRow.distribution = .fillEqually
+        stack.addArrangedSubview(jumpRow)
     }
 
     /// 「剪贴」的落地面板：剪贴板内容 + 跨设备收发。以前这个入口只是把工具

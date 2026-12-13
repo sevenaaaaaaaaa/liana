@@ -1,6 +1,9 @@
 import UIKit
 
-final class KeyboardInputView: UIInputView {
+final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
+    /// 遵循 Apple 官方键盘按键音规范：返回 `true` 允许通过 `UIDevice.current.playInputClick()` 播放清脆系统按键音。
+    var enableInputClicksWhenVisible: Bool { true }
+
     var requestedHeight: CGFloat = 257 {
         didSet { if abs(oldValue - requestedHeight) > 0.5 { invalidateIntrinsicContentSize() } }
     }

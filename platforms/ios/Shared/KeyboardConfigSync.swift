@@ -26,6 +26,7 @@ struct KeyboardConfigSnapshot: Codable, Equatable {
     var gestureHold: Double?
     var inlineMarkedText: Bool?
     var haptics: Bool?
+    var soundEnabled: Bool?
 
     // 符号页与 L1 顶栏快捷入口
     var symbolRows: [String]?
@@ -59,6 +60,7 @@ struct KeyboardConfigSnapshot: Codable, Equatable {
         gestureHold: Double? = nil,
         inlineMarkedText: Bool? = nil,
         haptics: Bool? = nil,
+        soundEnabled: Bool? = nil,
         symbolRows: [String]? = nil,
         toolbarEntries: [String]? = nil,
         predictionsEnabled: Bool? = nil,
@@ -85,6 +87,7 @@ struct KeyboardConfigSnapshot: Codable, Equatable {
         self.gestureHold = gestureHold
         self.inlineMarkedText = inlineMarkedText
         self.haptics = haptics
+        self.soundEnabled = soundEnabled
         self.symbolRows = symbolRows
         self.toolbarEntries = toolbarEntries
         self.predictionsEnabled = predictionsEnabled

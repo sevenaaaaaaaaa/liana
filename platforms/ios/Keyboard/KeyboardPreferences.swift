@@ -35,23 +35,35 @@ enum KeyboardSymbols {
     }
 }
 
-/// 可固定到 L1 顶栏的快捷入口（支持在键盘内自由添加、移除、拖拽改序）。
+/// 可固定到 L1 顶栏的快捷入口：遵循「前端只放互动立即可见或直接输出的高频入口」，
+/// 复杂配置与管理统一收口到宿主 App 设置中心。
 enum ToolbarEntryID: String, Codable, CaseIterable, Equatable {
     case emoji
     case clipboard
     case voice
     case phrases
     case translate
-    case fileTransfer
-    case handwriting
+    case skin
     case layoutSwitch
+    case handwriting
     case traditional
     case oneHanded
+    case haptics
+    case sound
+    // 以下为向后兼容旧配置保留的 rawValue，不再作为前端主推项展示
+    case fileTransfer
     case commands
     case settings
 
     static let maxPinned = 6
     static let defaultPinned: [ToolbarEntryID] = [.emoji, .clipboard, .voice, .phrases]
+
+    /// 前端与宿主顶栏配置器面向用户展示的精选入口（全员均为立即可见或直接输出动作）。
+    static let frontendEntries: [ToolbarEntryID] = [
+        .voice, .translate, .skin, .layoutSwitch,
+        .emoji, .clipboard, .phrases, .handwriting,
+        .haptics, .sound, .traditional, .oneHanded,
+    ]
 
     var symbol: String {
         switch self {
@@ -60,11 +72,14 @@ enum ToolbarEntryID: String, Codable, CaseIterable, Equatable {
         case .voice: return "waveform"
         case .phrases: return "text.quote"
         case .translate: return "character.bubble"
+        case .skin: return "paintpalette"
         case .fileTransfer: return "tray.and.arrow.down"
         case .handwriting: return "pencil.and.scribble"
         case .layoutSwitch: return "square.grid.3x3"
         case .traditional: return "character"
         case .oneHanded: return "hand.raised"
+        case .haptics: return "iphone.radiowaves.left.and.right"
+        case .sound: return "speaker.wave.2"
         case .commands: return "square.grid.2x2"
         case .settings: return "slider.horizontal.3"
         }
@@ -77,13 +92,16 @@ enum ToolbarEntryID: String, Codable, CaseIterable, Equatable {
         case .voice: return "语音"
         case .phrases: return "常用语"
         case .translate: return "翻译"
+        case .skin: return "换皮肤"
         case .fileTransfer: return "隔空传"
         case .handwriting: return "手写"
-        case .layoutSwitch: return "键盘"
+        case .layoutSwitch: return "布局"
         case .traditional: return "简繁"
         case .oneHanded: return "单手"
+        case .haptics: return "触感"
+        case .sound: return "按键音"
         case .commands: return "命令台"
-        case .settings: return "布局"
+        case .settings: return "设置"
         }
     }
 
@@ -94,11 +112,14 @@ enum ToolbarEntryID: String, Codable, CaseIterable, Equatable {
         case .voice: return "devices.open"
         case .phrases: return "phrases.open"
         case .translate: return "translate.toggle"
+        case .skin: return "skin.open"
         case .fileTransfer: return "file.open"
         case .handwriting: return "handwriting.open"
         case .layoutSwitch: return "method.open"
         case .traditional: return "traditional.toggle"
         case .oneHanded: return "onehanded.toggle"
+        case .haptics: return "haptics.toggle"
+        case .sound: return "sound.toggle"
         case .commands: return "tools.open"
         case .settings: return "layout.settings"
         }
@@ -125,7 +146,7 @@ struct ToolbarOrderEditor: Equatable {
 
     var available: [ToolbarEntryID] {
         let set = Set(pinned)
-        return ToolbarEntryID.allCases.filter { !set.contains($0) }
+        return ToolbarEntryID.frontendEntries.filter { !set.contains($0) }
     }
 
     @discardableResult

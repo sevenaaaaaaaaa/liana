@@ -3,7 +3,7 @@ import UIKit
 /// iOS 27 requires scenes for apps linked against its SDK. The window and file
 /// delivery belong to the connected scene, not the process-wide app delegate.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
-    private enum PendingRoute { case voice, settings, file(URL) }
+    private enum PendingRoute { case voice, settings, dicts, phrases, devices, tools, file(URL) }
 
     var window: UIWindow?
     private var pendingRoute: PendingRoute?
@@ -42,6 +42,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             case "settings":
                 pendingRoute = .settings
                 return
+            case "dicts":
+                pendingRoute = .dicts
+                return
+            case "phrases":
+                pendingRoute = .phrases
+                return
+            case "devices":
+                pendingRoute = .devices
+                return
+            case "tools":
+                pendingRoute = .tools
+                return
             default:
                 break
             }
@@ -67,6 +79,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 controller.startVoiceFromKeyboard()
             case .settings:
                 controller.openToolsFromKeyboard()
+            case .dicts:
+                controller.openDictsFromKeyboard()
+            case .phrases:
+                controller.openPhrasesFromKeyboard()
+            case .devices:
+                controller.openDevicesFromKeyboard()
+            case .tools:
+                controller.openUtilitiesFromKeyboard()
             case .file(let url):
                 controller.showMacLink(file: url)
             }
