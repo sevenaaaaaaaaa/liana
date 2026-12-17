@@ -67,7 +67,7 @@ if exist "%ROOT%\tools\liana-peer\target\release\liana-peer.exe" (
 set "RUST_WIN_LIBS=ws2_32.lib userenv.lib bcrypt.lib ntdll.lib Synchronization.lib"
 
 echo ==^> 3/6 MSVC 编译 TSF DLL (liana_tsf.dll)
-cl /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 /LD ^
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 /LD ^
     /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
     "%HERE%ime_core.cpp" ^
     "%HERE%config.cpp" ^
@@ -83,7 +83,7 @@ cl /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 /LD ^
 if errorlevel 1 goto :fail
 
 echo ==^> 4/6 MSVC 编译设置与词库管理中心 (liana-settings.exe)
-cl /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 ^
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
     "%HERE%liana_settings.cpp" ^
     "%HERE%ime_core.cpp" ^
@@ -95,7 +95,7 @@ cl /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 ^
 if errorlevel 1 goto :fail
 
 echo ==^> 5/6 编译并运行 Windows 核心逻辑 + FFI 回归测试
-cl /nologo /std:c++17 /utf-8 /W4 /EHsc /O2 ^
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
     "%HERE%tests\ime_core_tests.cpp" ^
     "%HERE%ime_core.cpp" ^

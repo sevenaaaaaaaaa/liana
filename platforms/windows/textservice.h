@@ -9,6 +9,7 @@
 
 #include "candidate_window.h"
 #include "config.h"
+#include "edit_session.h"
 #include "guids.h"
 #include "ime_core.h"
 
