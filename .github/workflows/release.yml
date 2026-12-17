@@ -169,8 +169,7 @@ jobs:
           if-no-files-found: error
 
   # ────────────────────────── Windows ──────────────────────────
-  # TSF 集成仍是骨架：DLL 能编出来，但 DllRegisterServer 还是 E_NOTIMPL、也没有导出表，
-  # 所以这里只出「构建产物包」，不冒充可安装的输入法。等注册与候选窗补完再改成安装包。
+  # 完整可安装 Windows TSF 输入法 + 设置与词库管理中心（含 6 个官方领域词包与一键安装/卸载脚本）
   windows:
     runs-on: windows-latest
     steps:
@@ -196,7 +195,8 @@ jobs:
           dir /b "%WindowsSdkDir%Lib\%WindowsSDKLibVersion%um\x64\msctf*.lib" 2>nul || echo 没有 msctf*.lib
           dir /b "%WindowsSdkDir%Lib\%WindowsSDKLibVersion%um\x64\*tsf*" 2>nul || echo 没有 *tsf* 库
           dir /b "%WindowsSdkDir%Include\%WindowsSDKLibVersion%um\msctf.idl" 2>nul || echo 没有 msctf.idl
-      - name: 构建 TSF DLL 与词典
+
+      - name: 构建 TSF DLL、设置中心、词典并运行回归测试
         shell: cmd
         run: platforms\windows\build.cmd
 
@@ -207,8 +207,9 @@ jobs:
           $version = if ($raw -match '^v?\d+\.\d+\.\d+') { $raw -replace '^v', '' } else { '0.0.0-dev' }
           New-Item -ItemType Directory -Force dist | Out-Null
           $stage = "dist/liana-$version-windows-x64"
-          New-Item -ItemType Directory -Force $stage | Out-Null
+          New-Item -ItemType Directory -Force "$stage/DictPacks" | Out-Null
           Copy-Item platforms/windows/build/liana_tsf.dll $stage -ErrorAction Stop
+          Copy-Item platforms/windows/build/liana-settings.exe $stage -ErrorAction Stop
           Copy-Item platforms/windows/build/base.ifd $stage -ErrorAction Stop
           # 整句搭配模型：缺它整句 Top-1 从 64.2% 掉到 47.5%
           if (Test-Path platforms/windows/build/base.lm) {
@@ -216,19 +217,32 @@ jobs:
           } else {
             throw "缺少 base.lm：crates/dict/data/lm/base.lm 应随仓库签入"
           }
+          if (Test-Path platforms/windows/build/DictPacks) {
+            Copy-Item platforms/windows/build/DictPacks/*.tsv "$stage/DictPacks" -ErrorAction Stop
+          }
+          if (Test-Path platforms/windows/build/liana-peer.exe) {
+            Copy-Item platforms/windows/build/liana-peer.exe $stage
+          }
+          Copy-Item platforms/windows/build/install.cmd $stage -ErrorAction Stop
+          Copy-Item platforms/windows/build/uninstall.cmd $stage -ErrorAction Stop
           Copy-Item platforms/windows/README.md $stage
           @'
-          松萝 Liana · Windows 构建产物（骨架阶段）
+          松萝输入法 Liana · Windows x64 安装包
 
           包含文件：
-            liana_tsf.dll  TSF 文本服务 DLL（x64）
-            base.ifd       基础词库（xtask 构建）
-            README.md      Windows 端现状与后续步骤
+            liana_tsf.dll       TSF 文本服务 DLL（x64，含导出表、注册、内联预编辑、DPI 候选窗与语言栏）
+            liana-settings.exe  设置与词库管理中心（外观/方案/官方词包/搜狗.scel与Rime词库导入/备份）
+            base.ifd / base.lm  桌面基础词典与整句搭配模型
+            DictPacks\*.tsv     6 个官方可选领域词包（医学/法律/历史名人/古诗词/动物/口语）
+            install.cmd         一键安装与注册（自动请求管理员权限）
+            uninstall.cmd       一键反注册与卸载（保留 %APPDATA%\Liana 个人词库）
+            README.md           功能说明与快捷键速查
 
-          这个包还不能当输入法安装：textservice.cpp 的 DllRegisterServer 仍返回
-          E_NOTIMPL，DLL 也还没有导出表，regsvr32 会失败。它只用于继续开发与联调。
-          # ASCII 文件名：Zip 里带中文名在 Windows 资源管理器里会显示成乱码
-          '@ | Set-Content -Path "$stage/BUILD-NOTES.txt" -Encoding UTF8
+          安装步骤：
+            1. 解压本压缩包到任意目录，双击运行 install.cmd。
+            2. 安装完成后按 Win + Space 切换到「松萝输入法」。
+            3. 可从任务栏语言栏右键或开始菜单「Liana Settings」打开设置与词库管理中心。
+          '@ | Set-Content -Path "$stage/INSTALL-README.txt" -Encoding UTF8
           $zip = "dist/liana-$version-windows-x64.zip"
           Compress-Archive -Path $stage -DestinationPath $zip -Force
           Remove-Item $stage -Recurse -Force

@@ -87,3 +87,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: 单架构构建（跳过 Universal 与签名）
         run: UNIVERSAL=0 platforms/macos/build.sh
+
+  # Windows TSF DLL + 设置管理中心 + C++/FFI 核心逻辑测试（真实 MSVC + Windows SDK）
+  windows-build:
+    name: Windows TSF 构建与测试
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-tsf-ci
+      - name: 准备 MSVC 环境（cl.exe 与 Windows SDK）
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: 构建 TSF DLL、设置中心并运行 C++/FFI 回归测试
+        shell: cmd
+        run: platforms\windows\build.cmd

@@ -1,42 +1,62 @@
-# Windows TSF 构建
+# 松萝 Liana · Windows TSF 输入法
+
+与 macOS / iOS / Android / 鸿蒙共享同一套 Rust 核心引擎（`liana-ffi` 静态链接，`liana.h` C ABI v1），Windows 端负责 TSF（Text Services Framework）系统集成、DPI 感知候选窗与独立设置管理中心。
 
 ## 架构
 
 ```
-liana.h (C ABI) ← textservice.cpp (COM/TSF 协议翻译) ← TSF (ctfmon.exe 加载)
-     ↑
-libliana_ffi.lib（Rust 内核静态链接，x86_64-pc-windows-msvc）
+liana_tsf.dll (COM/TSF 文本服务 + GDI+/DWM 候选窗 + 任务栏语言栏)
+  ├── ime_core.cpp / config.cpp   纯 C++17 核心状态机与配置（可跨平台 FFI 单测）
+  ├── register.cpp / liana_tsf.def 完整 COM/CTF/TIP 注册（含 Win10/11 Immersive + SysTray）
+  ├── edit_session.cpp            ITfEditSession 内联预编辑下划线 + GetTextExt 光标定位
+  ├── candidate_window.cpp        DPI 感知候选窗、8 款主题配色、深浅自动跟随、右键钉选/屏蔽与轻提示条
+  └── textservice.cpp             ITfTextInputProcessorEx + 按键/焦点/组合/语言栏事件桥接
+
+liana-settings.exe (独立设置与词库管理中心，GUI + CLI)
+  └── 常规与输入方案 / 候选窗外观 / 官方领域词包与 .scel·Rime·TSV 词库热重载 / 备份恢复
 ```
 
-## 状态（截至 v0.2.0）
+## 已对齐能力（对标 macOS / iOS v0.43.0）
 
-| 部分 | 状态 |
-|---|---|
-| Rust 内核 x86_64-pc-windows-msvc 静态库 | ✅ 本机已验证（cargo rustc --crate-type staticlib） |
-| COM 骨架（IUnknown/类厂/DllGetClassObject） | ✅ 代码完整 |
-| 按键 sink → 内核 feed | ✅ 代码完整 |
-| 组合文本上屏（ITfComposition + edit session） | ⚠️ TODO，需按微软 keystroke TSF 样板补全 |
-| 候选窗（ITfCandidateListUIElement） | ⚠️ TODO |
-| DllRegisterServer 的 CTF/TIP 注册表写入 | ⚠️ TODO |
-| MSVC 实机编译与 regsvr32 注册 | ⚠️ 需 Windows 机器 |
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| Rust 内核静态链接 + 桌面全量词典 `base.ifd` + `base.lm` | ✅ | 与 macOS / Linux 共用同一词典与搭配模型 |
+| 完整 COM / TSF 注册与导出表（`liana_tsf.def`） | ✅ | 支持 `install.cmd` 一键安装 / `regsvr32`，含 UWP / 终端 / Edge 兼容类别 |
+| 内联预编辑与光标跟随（`ITfEditSession` + `ITfDisplayAttributeProvider`） | ✅ | 虚线下划线预编辑 + `GetTextExt` 光标定位与多屏防截断 |
+| 候选窗与主题（8 款松萝配色 + Win11 圆角 + 深浅跟随） | ✅ | 支持横排 / 竖排、每页 5–9 项、13–24px 字号、可选离线译文行 |
+| 候选交互（高亮光标 / 翻页 / 钉选 / 屏蔽 / 停顿重排） | ✅ | `↑/↓/←/→/Tab` 移动高亮、`- / =` `, / .` `PgUp/PgDn` 翻页、`Ctrl+Shift+1..9` 或右键钉选/屏蔽 |
+| 离线多源链式联想词（`liana_predictions_json`） | ✅ | 与 macOS 一致：上屏后非侵入待选，不劫持空格/回车/数字；按 `↓/Tab` 激活或鼠标直选 |
+| 多语言候选三击开关（`l l l`） | ✅ | 中文态默认纯中文，快速连按三下 `l` 即时开关英文附带候选 |
+| 内核多语言方案（`liana_languages()`） | ✅ | 全拼 / 小鹤·微软·自然码双拼 / 表情 / English / Español / 日本語 / 한국어 |
+| 多格式词库导入 + 6 大官方领域词包 + 实时热重载 | ✅ | 支持搜狗 `.scel` / Rime `.dict.yaml` / `.tsv` / `.txt` / `.ifd`，导入或勾选词包即刻热重载 |
+| 个性化学习与持久化（`%APPDATA%\Liana\`） | ✅ | 用户词频、按应用自动记忆中英文、`知你` 自进化、营养库与备份导入导出 |
+| 局域网 Mac 剪贴板拉取（`Ctrl+Alt+V`） | ✅ | 配合 `liana-peer.exe` 直接插入当前光标并写入剪贴板 |
 
-## 构建（在 Windows 上）
+## 常用快捷键
+
+- `Shift` 单击：快速切换中 / 英文
+- `Ctrl+Shift+F`：简体 / 繁体切换
+- `Ctrl+Shift+M`：循环切换输入方案
+- `Ctrl+.`：全角 / 半角标点切换（中文态数字后的 `.` / `:` 自动保留半角）
+- `l l l`（中文态空缓冲快速连按三下 `l`）：开关多语言英文对照候选
+- `↑ / ↓ / ← / → / Tab`：移动候选高亮或激活联想词
+- `- / =`、`, / .`、`PageUp / PageDown`、鼠标滚轮：候选翻页
+- `Ctrl+Shift+1..9` 或候选词右键：固定到首位（钉选）/ 不再显示（屏蔽）
+- `Ctrl+Alt+V`：从局域网 Mac 拉取剪贴板并直接上屏
+
+## 安装（使用发布包）
+
+解压 `liana-<version>-windows-x64.zip` 后，双击运行 `install.cmd`（自动请求管理员权限），完成后按 `Win + Space` 即可切换到「松萝输入法」。卸载运行 `uninstall.cmd`（默认保留 `%APPDATA%\Liana` 下的个人词库与设置）。
+
+## 从源码构建（Windows x64）
 
 ```cmd
-:: x64 Native Tools Command Prompt
+:: 在 x64 Native Tools Command Prompt 中运行
 cd platforms\windows
 build.cmd
-regsvr32 build\liana_tsf.dll   :: 管理员
+:: 构建产物在 platforms\windows\build\，包含 liana_tsf.dll / liana-settings.exe / install.cmd
 ```
 
-## 参考
+## 跨平台核心逻辑与 FFI 回归测试
 
-- 微软官方样例：[TextService sample（keystroke TSF）](https://github.com/microsoft/Windows-classic-samples/tree/master/Samples/TextService)
-- TSF 概览：Text Services Framework 文档
-- 组合文本：ITfContextComposition / ITfCompositionSink / ITfEditSession
-
-## 已知决策
-
-- 用 C++ 写 COM 壳（而不是 Rust 手写 COM）：TSF 接口数量多，C++ + ATL 更稳，
-  Rust 只做引擎——与 macOS(Swift)/Android(Kotlin)/iOS(Swift)/鸿蒙(ArkTS) 分工一致。
-- 内核静态链接而非 cdylib：避免分发额外 DLL 与加载路径问题。
+`ime_core.cpp` 与 `config.cpp` 零 Win32 依赖，可在 macOS / Linux / Windows 上直接链接真实 `libliana_ffi` 运行完整回归测试（见 `platforms/windows/tests/ime_core_tests.cpp` 与 `scripts/test-logic.sh`）。

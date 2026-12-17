@@ -120,6 +120,28 @@ else
   else
     echo "✗ t9-refresh-raw 断言失败"; sed 's/^/    /' "$OUT/t9-refresh-raw.out" | head -12; FAILED=$((FAILED+1))
   fi
+
+  echo
+  echo "==> Windows C++ 核心逻辑与 FFI 端到端回归"
+  if command -v clang++ >/dev/null 2>&1; then
+    WIN_BIN="$OUT/windows-ime-core"
+    clang++ -std=c++17 -Wall -Wextra -Werror \
+      -I"$ROOT/crates/ffi/include" -I"$ROOT/platforms/windows" \
+      platforms/windows/tests/ime_core_tests.cpp \
+      platforms/windows/ime_core.cpp \
+      platforms/windows/config.cpp \
+      "$ROOT/target/release/libliana_ffi.a" \
+      -lsqlite3 -o "$WIN_BIN" 2>"$OUT/windows-ime-core.log"
+    if [[ ! -x "$WIN_BIN" ]]; then
+      echo "✗ windows-ime-core 编译失败"; sed 's/^/    /' "$OUT/windows-ime-core.log" | head -20; FAILED=$((FAILED+1))
+    elif LIANA_TEST_BASE_IFD="$OUT/base.ifd" "$WIN_BIN" >"$OUT/windows-ime-core.out" 2>&1; then
+      echo "✓ windows-ime-core"; head -1 "$OUT/windows-ime-core.out"; PASSED=$((PASSED+1))
+    else
+      echo "✗ windows-ime-core 断言失败"; sed 's/^/    /' "$OUT/windows-ime-core.out" | head -12; FAILED=$((FAILED+1))
+    fi
+  else
+    echo "⚠ 跳过 windows-ime-core（缺少 clang++）"
+  fi
 fi
 
 echo
