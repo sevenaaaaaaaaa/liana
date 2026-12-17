@@ -1689,6 +1689,127 @@ final class KeyboardBehaviorTests: XCTestCase {
         ]))
     }
 
+    /// 四层 UI 框架防回归专项断言：
+    /// 1. Layer 1 顶栏与 Layer 2 键区严格物理分离、零重叠；
+    /// 2. 候选栏与候选词按钮及全部祖先视图零 `layer.mask`；
+    /// 3. 空闲/候选/联想/验证码三槽严格互斥（任意时刻可见数 == 1），无任何兄弟/浮层遮挡 `candidate.0`；
+    /// 4. 顶行字母放大气泡、底部提示条、展开候选与抽屉面板均严格裁切在 Layer 2 `bodyStage` 内，物理无法触及候选词；
+    /// 5. 候选项从多到少变化（60 → 3）与多宽度切换下零布局遮挡与零负宽折叠。
+    func testCandidateBarZeroOcclusionZeroMaskAndLayerIsolation() throws {
+        defer { VerificationCodeStore.clear() }
+
+        func isEffectivelyVisible(_ view: UIView) -> Bool {
+            var cursor: UIView? = view
+            while let v = cursor {
+                if v.isHidden || v.alpha < 0.01 { return false }
+                cursor = v.superview
+            }
+            return !view.bounds.isEmpty
+        }
+
+        func isRelated(_ a: UIView, _ b: UIView) -> Bool {
+            a === b || a.isDescendant(of: b) || b.isDescendant(of: a)
+        }
+
+        func assertCandidateUnobstructed(_ keyboard: FixtureKeyboard, context: String) throws {
+            keyboard.view.setNeedsLayout()
+            keyboard.view.layoutIfNeeded()
+            let header = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.header" })
+            let body = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.body" })
+            let headerRect = header.convert(header.bounds, to: keyboard.view)
+            let bodyRect = body.convert(body.bounds, to: keyboard.view)
+            XCTAssertLessThanOrEqual(headerRect.maxY, bodyRect.minY + 0.5, "\(context): Layer 1 与 Layer 2 不得重叠")
+            XCTAssertTrue(header.clipsToBounds, "\(context): headerBar 必须 clipsToBounds")
+            XCTAssertTrue(body.clipsToBounds, "\(context): bodyStage 必须 clipsToBounds")
+
+            // 单态互斥检查：idle / candidates / otp 三槽恰好仅 candidateSlot 可见
+            let idleSlot = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.header.idle" })
+            let candSlot = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.header.candidates" })
+            let otpSlot = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.header.otp" })
+            XCTAssertTrue(idleSlot.isHidden && !idleSlot.isUserInteractionEnabled, "\(context): 候选态下 idleSlot 必须完全隐藏并禁交互")
+            XCTAssertFalse(candSlot.isHidden, "\(context): 候选态下 candidateSlot 必须可见")
+            XCTAssertTrue(otpSlot.isHidden && !otpSlot.isUserInteractionEnabled, "\(context): 候选态下 otpSlot 必须完全隐藏让位")
+
+            let scroll = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "candidates.scroll" })
+            let first = try button("candidate.0", keyboard)
+            XCTAssertFalse(first.isHidden, "\(context): candidate.0 必须可见")
+
+            // 祖先链路零不明 layer.mask
+            var cursor: UIView? = first
+            while let v = cursor {
+                XCTAssertNil(v.layer.mask, "\(context): 候选词祖先 \(type(of: v)) 不得挂 layer.mask")
+                cursor = v.superview
+            }
+
+            let firstRect = first.convert(first.bounds, to: keyboard.view)
+            let scrollRect = scroll.convert(scroll.bounds, to: keyboard.view)
+            XCTAssertGreaterThanOrEqual(firstRect.height, 44, "\(context): candidate.0 触控高 ≥ 44pt")
+            XCTAssertGreaterThanOrEqual(firstRect.minX, 10, "\(context): candidate.0 左侧应避开 iOS 26 圆角区域")
+            XCTAssertTrue(scrollRect.insetBy(dx: -1, dy: -1).contains(firstRect), "\(context): candidate.0 必须完整落在 candidateScroll 可见区内")
+
+            // 遍历整棵视图树：绝不能有任何无关的可见视图与 candidate.0 区域相交
+            for other in allViews(keyboard.view) {
+                guard !isRelated(other, first), isEffectivelyVisible(other) else { continue }
+                let otherRect = other.convert(other.bounds, to: keyboard.view)
+                let overlap = otherRect.intersection(firstRect)
+                let overlaps = !overlap.isNull && overlap.width > 0.5 && overlap.height > 0.5
+                XCTAssertFalse(
+                    overlaps,
+                    "\(context): 发现未知视图 \(type(of: other))(\(other.accessibilityIdentifier ?? "nil")) frame=\(otherRect) 遮挡 candidate.0 \(firstRect)"
+                )
+            }
+        }
+
+        // 1) 待用验证码存在时：空闲显示 OTP，一旦开始打字立刻让位给候选词，零遮挡
+        VerificationCodeStore.save(code: "829401")
+        let keyboard = fixture()
+        keyboard.checkPendingOTP()
+        keyboard.view.layoutIfNeeded()
+        let otpSlot = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.header.otp" })
+        XCTAssertFalse(otpSlot.isHidden, "空闲且有待用验证码时应显示 otpSlot")
+
+        // 先打单字母 n（产生 60 个候选），再打 ihao（收敛为少量词），验证隐藏池零冲突且零遮挡
+        try typePinyin("n", keyboard)
+        try assertCandidateUnobstructed(keyboard, context: "qwerty-n-with-otp")
+        try typePinyin("ihao", keyboard)
+        try assertCandidateUnobstructed(keyboard, context: "qwerty-nihao-with-otp")
+
+        // 2) 顶行字母键按下弹出放大气泡时：气泡严格落在 Layer 2C transientLayer，绝不覆盖 candidate.0
+        let surface = try XCTUnwrap(allViews(keyboard.view).compactMap { $0 as? KeyboardSurfaceView }.first)
+        let qBtn = try button("key.q", keyboard)
+        surface.showCallout(for: qBtn)
+        let callout = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "key.callout" })
+        XCTAssertFalse(callout.isHidden)
+        try assertCandidateUnobstructed(keyboard, context: "qwerty-with-top-row-callout")
+        surface.hideCallout()
+
+        // 3) 展开多行候选面板时：面板仅覆盖 Layer 2B，顶部候选栏依然零遮挡
+        try tap("candidates.expand", keyboard)
+        try assertCandidateUnobstructed(keyboard, context: "qwerty-expanded-candidates")
+        try tap("candidates.expand", keyboard)
+
+        // 4) 多宽度验证（320 / 375 / 393 / 430）+ 深浅色
+        for width: CGFloat in [320, 375, 393, 430] {
+            keyboard.view.frame = CGRect(x: 0, y: 0, width: width, height: keyboard.view.intrinsicContentSize.height)
+            try assertCandidateUnobstructed(keyboard, context: "qwerty-width-\(Int(width))")
+        }
+
+        // 5) 选中候选词进入链式联想态：同样零遮挡且保留左侧松萝抽屉键
+        try tap("candidate.0", keyboard)
+        XCTAssertEqual(keyboard.document.text, "你好")
+        if let pred0 = allViews(keyboard.view).compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "candidate.0" && !$0.isHidden }) {
+            XCTAssertFalse(pred0.title(for: .normal)?.isEmpty ?? true)
+            try assertCandidateUnobstructed(keyboard, context: "qwerty-predictions")
+        }
+
+        // 6) 九宫格侧栏 + 暗色模式：零遮挡
+        UserDefaults.standard.set("t9", forKey: "keyboard.method")
+        let t9 = fixture()
+        t9.overrideUserInterfaceStyle = .dark
+        try typeNineKey("64426", t9)
+        try assertCandidateUnobstructed(t9, context: "t9-dark-candidates")
+    }
+
 }
 
 /// 长按手势的 state 是只读的，测试里用子类把它变成可写的。

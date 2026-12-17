@@ -131,6 +131,81 @@ struct KeyboardChromeStateTests {
         check(HostURLOpenPolicy.evaluate(urlString: "liana://", hasFullAccess: true) == .denyUnsupportedURL,
               "缺少 host 的 URL 必须拒绝")
 
-        print("KeyboardChromeStateTests: 8/8 assertions passed")
+        // 9. 穷举单态互斥不变量：任意状态组合下，顶栏最多只有一个槽位可见（杜绝遮挡）
+        for barH: CGFloat in [0, 34, 44] {
+            for raw in [false, true] {
+                for pred in [false, true] {
+                    for otp in [false, true] {
+                        for landscape in [false, true] {
+                            for inline in [false, true] {
+                                for trans in [false, true] {
+                                    let st = KeyboardHeaderState.resolve(
+                                        barHeight: barH,
+                                        hasRawInput: raw,
+                                        hasPredictions: pred,
+                                        hasPendingOTP: otp,
+                                        isLandscapeCompact: landscape,
+                                        inlineMarkedText: inline,
+                                        candidateCount: raw ? 10 : 0,
+                                        hasTranslation: trans
+                                    )
+                                    if barH == 0 {
+                                        check(st.activeSlotCount == 0, "barHeight==0 时 activeSlotCount 必须为 0")
+                                    } else {
+                                        check(st.activeSlotCount == 1, "任意非零顶栏高度下必须恰好激活 1 个互斥槽位")
+                                    }
+                                    if barH > 0 && raw {
+                                        check(st.mode == .candidates && st.showCandidateBar && !st.showIdleBar && !st.showOTPBanner,
+                                              "有编码输入时候选栏必须绝对优先且无其他槽位叠加")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 10. 四层外壳几何契约（竖屏 ≤ 265pt、横屏 ≤ 182.5pt、数字盘紧凑、圆角水平避让 ≥ 10pt）
+        let portrait = KeyboardChromeMetrics.resolve(
+            isPureNumericPad: false,
+            isLandscapeCompact: false,
+            preferredKeyHeight: 46,
+            bottomPadding: 0,
+            safeAreaBottom: 0
+        )
+        check(portrait.headerHeight == 44, "竖屏顶栏应为 44pt")
+        check(portrait.totalHeight <= 265, "竖屏总高应 ≤ 265pt，实际 \(portrait.totalHeight)")
+        check(portrait.bottomInset >= 8, "竖屏底留白应 ≥ 8pt")
+        check(portrait.headerHorizontalInset >= 10, "竖屏顶栏水平留白应 ≥ 10pt 以避让 iOS 26 大圆角")
+
+        let landscape = KeyboardChromeMetrics.resolve(
+            isPureNumericPad: false,
+            isLandscapeCompact: true,
+            preferredKeyHeight: 46,
+            bottomPadding: 12,
+            safeAreaBottom: 0
+        )
+        check(landscape.totalHeight <= 182.5, "横屏总高应 ≤ 182.5pt，实际 \(landscape.totalHeight)")
+
+        let numpad = KeyboardChromeMetrics.resolve(
+            isPureNumericPad: true,
+            isLandscapeCompact: false,
+            preferredKeyHeight: 46,
+            bottomPadding: 0,
+            safeAreaBottom: 0
+        )
+        check(numpad.headerHeight == 0 && numpad.totalHeight <= 235, "竖屏纯数字盘无顶栏且总高 ≤ 235pt")
+
+        let numpadLandscape = KeyboardChromeMetrics.resolve(
+            isPureNumericPad: true,
+            isLandscapeCompact: true,
+            preferredKeyHeight: 46,
+            bottomPadding: 0,
+            safeAreaBottom: 0
+        )
+        check(numpadLandscape.headerHeight == 0 && numpadLandscape.totalHeight <= 162, "横屏纯数字盘总高 ≤ 162pt")
+
+        print("KeyboardChromeStateTests: 10/10 assertions passed")
     }
 }

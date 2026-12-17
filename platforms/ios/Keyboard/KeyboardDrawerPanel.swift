@@ -35,7 +35,7 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
     private let pager = UIScrollView()
     private let contentStack = UIStackView()
     private var subOverlayView: UIView?
-    private let state: State
+    private var state: State
 
     /// 前端一键换皮肤精选配色（点选立刻换色；完整 30+ 配色画廊收口在宿主 App 设置）。
     private static let quickColorways: [LianaColorway] = [
@@ -52,19 +52,38 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// 原地刷新抽屉开关状态与配色，避免旧版「先关再开抽屉」造成的闪烁与重建开销。
+    func update(state newState: State, keepSubOverlay: Bool = false) {
+        let activeSubID = keepSubOverlay ? subOverlayView?.accessibilityIdentifier : nil
+        self.state = newState
+        backgroundColor = LianaTheme.bg
+        subOverlayView?.removeFromSuperview()
+        subOverlayView = nil
+        for view in subviews { view.removeFromSuperview() }
+        for view in contentStack.arrangedSubviews {
+            contentStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        buildLayout()
+        if activeSubID == "drawer.skinPicker" {
+            showInlineSkinPicker()
+        } else if activeSubID == "drawer.methodPicker" {
+            showInlineMethodPicker()
+        }
+    }
+
     private func buildLayout() {
         let header = UIView()
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
 
-        let closeBtn = LianaPressButton(frame: .zero)
-        closeBtn.surface = .utility
-        closeBtn.rounded = 16
-        closeBtn.setImage(UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
-        closeBtn.accessibilityIdentifier = "drawer.close"
-        closeBtn.accessibilityLabel = "收起功能抽屉"
-        closeBtn.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
-        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        let closeBtn = makeQuickPill(
+            symbol: "keyboard",
+            title: "键盘",
+            active: false,
+            id: "drawer.close",
+            label: "收起功能抽屉返回键盘"
+        ) { [weak self] in self?.onClose?() }
 
         let tradPill = makeQuickPill(
             symbol: nil,
@@ -142,8 +161,7 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
 
             closeBtn.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            closeBtn.widthAnchor.constraint(equalToConstant: 32),
-            closeBtn.heightAnchor.constraint(equalToConstant: 32),
+            closeBtn.heightAnchor.constraint(equalToConstant: 30),
 
             tradPill.leadingAnchor.constraint(equalTo: closeBtn.trailingAnchor, constant: 6),
             tradPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),

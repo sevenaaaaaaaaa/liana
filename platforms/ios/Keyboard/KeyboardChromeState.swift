@@ -30,6 +30,11 @@ struct KeyboardHeaderState: Equatable {
     let showExpandButton: Bool
     let showClearButton: Bool
 
+    /// 单态互斥不变量：任意时刻顶栏可见槽位数量必为 0（仅 `.hidden`）或 1。
+    var activeSlotCount: Int {
+        (showIdleBar ? 1 : 0) + (showCandidateBar ? 1 : 0) + (showOTPBanner ? 1 : 0)
+    }
+
     static func resolve(
         barHeight: CGFloat,
         hasRawInput: Bool,
@@ -39,7 +44,7 @@ struct KeyboardHeaderState: Equatable {
         inlineMarkedText: Bool,
         candidateCount: Int,
         hasTranslation: Bool,
-        clearSuppressed: Bool
+        clearSuppressed: Bool = false
     ) -> KeyboardHeaderState {
         guard barHeight > 0 else {
             return KeyboardHeaderState(
@@ -111,8 +116,59 @@ struct KeyboardHeaderState: Equatable {
     }
 }
 
+/// 键盘四层外壳的纯几何指标（竖屏标准 / 横屏紧凑 / 纯数字盘）：
+/// - Layer 1 顶栏与 Layer 2 键区严格分离，互不重叠；
+/// - 竖屏单层 44pt 顶栏 + 4 行键区总高控制在 264pt（≤ 265pt），底栏保证 ≥ 8pt 安全留白；
+/// - 顶栏水平内边距留出 ≥ 10pt，避让 iOS 26 大圆角 Liquid Glass 容器左上/右上圆角裁切。
+struct KeyboardChromeMetrics: Equatable {
+    let headerHeight: CGFloat
+    let headerBodySpacing: CGFloat
+    let rowSpacing: CGFloat
+    let keyHeight: CGFloat
+    let bodyHeight: CGFloat
+    let bottomInset: CGFloat
+    let headerHorizontalInset: CGFloat
+    let totalHeight: CGFloat
+
+    static func resolve(
+        isPureNumericPad: Bool,
+        isLandscapeCompact: Bool,
+        preferredKeyHeight: CGFloat,
+        bottomPadding: CGFloat,
+        safeAreaBottom: CGFloat
+    ) -> KeyboardChromeMetrics {
+        let headerH: CGFloat = isPureNumericPad ? 0 : (isLandscapeCompact ? 34 : 44)
+        let gap: CGFloat = isPureNumericPad ? 0 : (isLandscapeCompact ? 2 : 4)
+        let rowGap: CGFloat = isLandscapeCompact ? 4 : (isPureNumericPad ? 6 : 8)
+        let keyH: CGFloat
+        if isLandscapeCompact {
+            keyH = isPureNumericPad ? 36 : 33
+        } else if isPureNumericPad {
+            keyH = 50
+        } else {
+            keyH = preferredKeyHeight
+        }
+        let bodyH = 4 * keyH + 3 * rowGap
+        let baseBottom: CGFloat = isLandscapeCompact ? 2 : 8
+        let extraPad: CGFloat = isLandscapeCompact ? 0 : max(0, bottomPadding)
+        let bottom = baseBottom + extraPad
+        let hInset: CGFloat = isLandscapeCompact ? 8 : 10
+        let total = headerH + gap + bodyH + safeAreaBottom + bottom
+        return KeyboardChromeMetrics(
+            headerHeight: headerH,
+            headerBodySpacing: gap,
+            rowSpacing: rowGap,
+            keyHeight: keyH,
+            bodyHeight: bodyH,
+            bottomInset: bottom,
+            headerHorizontalInset: hInset,
+            totalHeight: total
+        )
+    }
+}
+
 /// 按键放大气泡的纯几何布局计算：
-/// 气泡宿主被严格限定在键区 `bodyHost` 内（位于顶栏候选条下方），
+/// 气泡宿主被严格限定在键区 `bodyStage` 内的 `transientLayer`（位于顶栏候选条下方），
 /// 数学上保证气泡坐标 `minY >= 2` 且绝不向上越界遮挡候选词。
 enum KeyboardCalloutGeometry {
     static func frame(
@@ -134,7 +190,7 @@ enum KeyboardCalloutGeometry {
             return CGRect(x: x, y: y, width: normalWidth, height: normalHeight)
         }
 
-        // 顶行键（q..p）紧邻候选栏：保持气泡完全落在 bodyHost 内，绝不向上溢出遮住候选词。
+        // 顶行键（q..p）紧邻候选栏：保持气泡完全落在 bodyStage 内，绝不向上溢出遮住候选词。
         let compactWidth = max(44, rect.width + 10)
         let compactHeight = min(44, max(36, rect.height - 2))
         let x = min(
