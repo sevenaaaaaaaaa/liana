@@ -18,7 +18,7 @@ echo ==> 1/4 复制程序与词库到 "%DST%"
 if not exist "%DST%" mkdir "%DST%"
 if not exist "%DST%\DictPacks" mkdir "%DST%\DictPacks"
 
-for %%F in (liana_tsf.dll liana-settings.exe base.ifd base.lm uninstall.cmd README.md) do (
+for %%F in (liana_tsf.dll liana-settings.exe liana-pet.exe base.ifd base.lm uninstall.cmd README.md) do (
     if exist "%SRC%%%F" (
         copy /y "%SRC%%%F" "%DST%\%%F" >nul
         if errorlevel 1 (
@@ -39,13 +39,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo ==> 3/4 创建开始菜单「松萝输入法设置」快捷方式
+echo ==> 3/4 创建开始菜单「松萝输入法设置」与「松萝桌宠」快捷方式
 powershell -NoProfile -Command ^
-    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('CommonPrograms') + '\Liana Settings.lnk');" ^
-    "$s.TargetPath = '%DST%\liana-settings.exe';" ^
-    "$s.WorkingDirectory = '%DST%';" ^
-    "$s.Description = 'Liana IME Settings & Dictionary Manager';" ^
-    "$s.Save()" >nul 2>&1
+    "$sh = New-Object -ComObject WScript.Shell;" ^
+    "$p = [Environment]::GetFolderPath('CommonPrograms');" ^
+    "$s = $sh.CreateShortcut($p + '\Liana Settings.lnk'); $s.TargetPath = '%DST%\liana-settings.exe'; $s.WorkingDirectory = '%DST%'; $s.Description = 'Liana IME Settings & Dictionary Manager'; $s.Save();" ^
+    "if (Test-Path '%DST%\liana-pet.exe') { $s2 = $sh.CreateShortcut($p + '\Liana Pet.lnk'); $s2.TargetPath = '%DST%\liana-pet.exe'; $s2.WorkingDirectory = '%DST%'; $s2.Description = 'Liana Desktop Pet'; $s2.Save() }" >nul 2>&1
 
 echo ==> 4/4 完成！
 echo.

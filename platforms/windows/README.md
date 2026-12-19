@@ -13,7 +13,11 @@ liana_tsf.dll (COM/TSF 文本服务 + GDI+/DWM 候选窗 + 任务栏语言栏)
   └── textservice.cpp             ITfTextInputProcessorEx + 按键/焦点/组合/语言栏事件桥接
 
 liana-settings.exe (独立设置与词库管理中心，GUI + CLI)
-  └── 常规与输入方案 / 候选窗外观 / 官方领域词包与 .scel·Rime·TSV 词库热重载 / 备份恢复
+  └── 常规与输入方案 / 候选窗外观 / 桌宠与伴打 / 官方领域词包与 .scel·Rime·TSV 词库热重载 / 备份恢复
+
+liana-pet.exe (独立桌面伴打桌宠进程)
+  ├── pet_core.cpp / config.cpp   纯 C++17 桌宠大脑（统计/好感度情绪/伴打反应/自然语言改设置/ADR-0013 空闲降频）
+  └── liana_pet.cpp               GDI+ 逐像素透明置顶矢量渲染（4 款形象 + 玻璃气泡 + 托盘 + 聊天改偏好窗）
 ```
 
 ## 已对齐能力（对标 macOS / iOS v0.43.0）
@@ -31,6 +35,7 @@ liana-settings.exe (独立设置与词库管理中心，GUI + CLI)
 | 多格式词库导入 + 6 大官方领域词包 + 实时热重载 | ✅ | 支持搜狗 `.scel` / Rime `.dict.yaml` / `.tsv` / `.txt` / `.ifd`，导入或勾选词包即刻热重载 |
 | 个性化学习与持久化（`%APPDATA%\Liana\`） | ✅ | 用户词频、按应用自动记忆中英文、`知你` 自进化、营养库与备份导入导出 |
 | 局域网 Mac 剪贴板拉取（`Ctrl+Alt+V`） | ✅ | 配合 `liana-peer.exe` 直接插入当前光标并写入剪贴板 |
+| 独立桌面伴打桌宠（`liana-pet.exe`） | ✅ | 4 款松萝矢量形象、目光追随、伴打反应、好感度情绪、系统托盘与自然语言聊天改设置（零内容泄露 IPC） |
 
 ## 常用快捷键
 

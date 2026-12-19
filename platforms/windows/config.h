@@ -17,6 +17,7 @@ struct LianaConfig {
     std::string target_language = "off";  // "off" | "en"（支持中文态三击 l 切换）
     int page_size = 9;                    // 5..9
     bool predictions_enabled = true;      // 离线多源链式联想
+    bool prediction_auto_hide = true;     // 无操作自动收起联想窗（与 macOS 一致）
     bool prediction_digit_select = false; // 默认不劫持数字键，避免误触
     bool full_width_punctuation = true;   // 中文全角标点
     bool shift_toggle_en = true;          // 单击 Shift 切换中英文
@@ -30,6 +31,17 @@ struct LianaConfig {
     int font_size = 16;                   // 13..24
     bool show_translation_line = false;   // 候选窗下方离线译文行
     std::string translation_lang = "en";  // en/ja/ko/fr/de/es/ru
+
+    // 桌宠与伴打（与 macOS PetWindow / PetEmotion / PetChat 对齐）
+    bool pet_enabled = true;              // 启动并展示桌面伴打桌宠
+    bool pet_quiet = false;               // 安静模式（只做动作与表情，不主动冒泡说话）
+    bool pet_follow_mouse = true;         // 目光跟随鼠标
+    bool pet_roam = true;                 // 空闲时偶尔溜达
+    bool pet_break_reminder = true;       // 连续打字 45 分钟休息提醒
+    std::string pet_style = "moss";       // moss / sakura / amber / obsidian
+    int pet_size = 132;                   // 88..200 px
+    int pet_x = -1;                       // -1 表示自动停靠工作区右下角
+    int pet_y = -1;
 };
 
 // 纯 C++ INI 解析与序列化（跨平台单测可用）
@@ -54,11 +66,15 @@ std::string GetAppModePathUtf8();
 std::string GetEvolutionPathUtf8();
 std::string GetNutritionPathUtf8();
 std::string GetDictVersionStampPathUtf8();
+std::string GetPetStatsPathUtf8();
+std::string GetPetStatePathUtf8();
+std::string GetWishlistPathUtf8();
 bool EnsureDirectoryExistsUtf8(const std::string& dir_utf8);
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8);
 std::string GetModuleDirUtf8(void* hmodule);
 std::string GetBundledBaseDictPathUtf8(void* hmodule);
 std::string GetBundledDictPacksDirUtf8(void* hmodule);
+std::string GetBundledPetExePathUtf8(void* hmodule);
 void NotifyLianaConfigChanged();
 void NotifyLianaDictChanged();
 #endif

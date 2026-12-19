@@ -65,6 +65,7 @@ public:
     void TogglePunctuationFromUi();
     void ToggleTargetEnglishFromUi();
     void OpenSettingsApp();
+    void OpenPetApp(bool open_chat = false);
 
 private:
     bool InitKeyEventSink();
@@ -87,6 +88,7 @@ private:
     void ReloadDictFromDisk(bool show_toast);
     void SaveUserData(bool force);
     void RefreshLangBar();
+    void EnsurePetRunningIfEnabled();
 
     LONG ref_ = 1;
     ITfThreadMgr* thread_mgr_ = nullptr;
@@ -106,6 +108,7 @@ private:
     uint64_t config_mtime_ = 0;
     uint64_t dict_stamp_mtime_ = 0;
     uint64_t last_save_tick_ = 0;
+    uint64_t last_pet_launch_tick_ = 0;
     bool user_data_dirty_ = false;
     RECT last_caret_rect_{};
     bool has_caret_rect_ = false;

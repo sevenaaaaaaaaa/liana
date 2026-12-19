@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "edit_session.h"
+#include "pet_core.h"
 
 // ---- 全局句柄与唯一 GUID 实体（避免 INITGUID 与 msctf_i.obj 冲突） ----
 
@@ -75,7 +76,25 @@ constexpr UINT kMenuToggleTrad = 1002;
 constexpr UINT kMenuTogglePunct = 1003;
 constexpr UINT kMenuToggleMultiEn = 1004;
 constexpr UINT kMenuOpenSettings = 1005;
+constexpr UINT kMenuOpenPet = 1006;
+constexpr UINT kMenuOpenPetChat = 1007;
 constexpr UINT kMenuModeBase = 2000;
+
+void PostPetEvent(liana::PetIpcEventType type, uint16_t arg1 = 0, uint32_t arg2 = 0) {
+    HWND pet = FindWindowW(L"LianaPetWindowClass", nullptr);
+    if (!pet) return;
+    PostMessageW(pet, WM_APP + liana::kPetIpcMessageOffset,
+                 static_cast<WPARAM>(liana::PackPetIpcWParam(type, arg1)),
+                 static_cast<LPARAM>(liana::PackPetIpcLParam(arg2)));
+}
+
+uint16_t CountUtf8Codepoints(const std::string& s) {
+    uint32_t count = 0;
+    for (unsigned char c : s) {
+        if ((c & 0xC0u) != 0x80u) ++count;
+    }
+    return static_cast<uint16_t>((std::min)(count, 65535u));
+}
 
 uint64_t CurrentUnixSeconds() {
     const std::time_t now = std::time(nullptr);
@@ -394,6 +413,8 @@ public:
         const wchar_t* kTrad = L"\x7E41\x4F53\x8F93\x51FA (Ctrl+Shift+F)";      // 繁体输出
         const wchar_t* kPunct = L"\x4E2D\x6587\x5168\x89D2\x6807\x70B9 (Ctrl+.)"; // 中文全角标点
         const wchar_t* kMulti = L"\x591A\x8BED\x8A00\x82F1\x6587\x5019\x9009 (lll)"; // 多语言英文候选
+        const wchar_t* kPetShow = L"\x5524\x51FA\x677E\x841D\x684C\x5BA0";            // 唤出松萝桌宠
+        const wchar_t* kPetChat = L"\x548C\x684C\x5BA0\x804A\x5929 (\x6539\x8BBE\x7F6E)..."; // 和桌宠聊天 (改设置)...
         const wchar_t* kSettings = L"\x6253\x5F00\x677E\x841D\x8BBE\x7F6E\x4E0E\x8BCD\x5E93\x7BA1\x7406..."; // 打开松萝设置与词库管理...
 
         pMenu->AddMenuItem(kMenuToggleTrad, cfg.traditional ? TF_LBMENUF_CHECKED : 0,
@@ -403,6 +424,10 @@ public:
         pMenu->AddMenuItem(kMenuToggleMultiEn, cfg.target_language == "en" ? TF_LBMENUF_CHECKED : 0,
                            nullptr, nullptr, kMulti, static_cast<ULONG>(wcslen(kMulti)), nullptr);
         pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
+        pMenu->AddMenuItem(kMenuOpenPet, 0, nullptr, nullptr, kPetShow,
+                           static_cast<ULONG>(wcslen(kPetShow)), nullptr);
+        pMenu->AddMenuItem(kMenuOpenPetChat, 0, nullptr, nullptr, kPetChat,
+                           static_cast<ULONG>(wcslen(kPetChat)), nullptr);
         pMenu->AddMenuItem(kMenuOpenSettings, 0, nullptr, nullptr, kSettings,
                            static_cast<ULONG>(wcslen(kSettings)), nullptr);
         return S_OK;
@@ -419,6 +444,8 @@ public:
             case kMenuToggleTrad: owner_->ToggleTraditionalFromUi(); break;
             case kMenuTogglePunct: owner_->TogglePunctuationFromUi(); break;
             case kMenuToggleMultiEn: owner_->ToggleTargetEnglishFromUi(); break;
+            case kMenuOpenPet: owner_->OpenPetApp(false); break;
+            case kMenuOpenPetChat: owner_->OpenPetApp(true); break;
             case kMenuOpenSettings: owner_->OpenSettingsApp(); break;
             default: break;
         }
@@ -483,6 +510,10 @@ private:
         AppendMenuW(menu, MF_STRING | (cfg.target_language == "en" ? MF_CHECKED : 0),
                     kMenuToggleMultiEn, L"\x591A\x8BED\x8A00\x82F1\x6587\x5019\x9009 (lll)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kMenuOpenPet,
+                    L"\x5524\x51FA\x677E\x841D\x684C\x5BA0");
+        AppendMenuW(menu, MF_STRING, kMenuOpenPetChat,
+                    L"\x548C\x684C\x5BA0\x804A\x5929 (\x6539\x8BBE\x7F6E)...");
         AppendMenuW(menu, MF_STRING, kMenuOpenSettings,
                     L"\x6253\x5F00\x677E\x841D\x8BBE\x7F6E\x4E0E\x8BCD\x5E93\x7BA1\x7406...");
 
@@ -812,6 +843,9 @@ RECT CTextService::ResolveAnchorRect(ITfContext* ctx) {
 void CTextService::ApplyKeyAction(ITfContext* ctx, const liana::KeyAction& action) {
     if (action.has_commit) {
         RunEditSession(ctx, liana::EditOp::kCommitText, action.commit_text);
+        if (core_.Config().pet_enabled) {
+            PostPetEvent(liana::PetIpcEventType::kCommit, CountUtf8Codepoints(action.commit_text), 0);
+        }
     } else if (action.clear_preedit) {
         RunEditSession(ctx, liana::EditOp::kCancelComposition, "");
     } else if (action.update_preedit) {
@@ -943,12 +977,36 @@ void CTextService::OpenSettingsApp() {
     ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void CTextService::OpenPetApp(bool open_chat) {
+    HWND pet = FindWindowW(L"LianaPetWindowClass", nullptr);
+    if (pet) {
+        PostPetEvent(open_chat ? liana::PetIpcEventType::kOpenChat : liana::PetIpcEventType::kShowWindow);
+        return;
+    }
+    const std::wstring exe = FindSiblingExe(L"liana-pet.exe");
+    ShellExecuteW(nullptr, L"open", exe.c_str(),
+                  open_chat ? L"--chat" : nullptr, nullptr, SW_SHOWNOACTIVATE);
+}
+
+void CTextService::EnsurePetRunningIfEnabled() {
+    if (!core_.Config().pet_enabled) return;
+    if (FindWindowW(L"LianaPetWindowClass", nullptr) != nullptr) return;
+    const uint64_t now = GetTickCount64();
+    if (last_pet_launch_tick_ != 0 && (now - last_pet_launch_tick_) < 30000ULL) return;
+    last_pet_launch_tick_ = now;
+    const std::wstring exe = FindSiblingExe(L"liana-pet.exe");
+    if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNOACTIVATE);
+    }
+}
+
 // ---- ITfKeyEventSink ----
 
 STDMETHODIMP CTextService::OnSetFocus(BOOL fForeground) {
     if (fForeground) {
         CheckExternalReloads();
         SyncForegroundAppContext();
+        EnsurePetRunningIfEnabled();
     } else {
         ITfContext* ctx = GetFocusedContext();
         ApplyKeyAction(ctx, core_.OnFocusLost());
@@ -972,6 +1030,34 @@ STDMETHODIMP CTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPar
     CheckExternalReloads();
 
     const liana::KeyEvent ev = TranslateWinKey(wParam, lParam);
+    if (core_.Config().pet_enabled) {
+        if (ev.ctrl && !ev.alt) {
+            if (wParam == 'Z') PostPetEvent(liana::PetIpcEventType::kShortcut, 'z');
+            else if (wParam == 'S') PostPetEvent(liana::PetIpcEventType::kShortcut, 's');
+            else if (wParam == 'C') PostPetEvent(liana::PetIpcEventType::kShortcut, 'c');
+            else if (wParam == 'V') PostPetEvent(liana::PetIpcEventType::kShortcut, 'v');
+        } else if (!ev.ctrl && !ev.alt) {
+            if (wParam == VK_BACK || wParam == VK_DELETE) {
+                PostPetEvent(liana::PetIpcEventType::kDelete, 1);
+            } else if (wParam == VK_RETURN) {
+                PostPetEvent(liana::PetIpcEventType::kEnter);
+            } else if (wParam == VK_TAB) {
+                PostPetEvent(liana::PetIpcEventType::kTab);
+            } else if (wParam == VK_ESCAPE) {
+                PostPetEvent(liana::PetIpcEventType::kEsc);
+            } else if (wParam == VK_LEFT) {
+                PostPetEvent(liana::PetIpcEventType::kArrow, 0);
+            } else if (wParam == VK_RIGHT) {
+                PostPetEvent(liana::PetIpcEventType::kArrow, 1);
+            } else if (wParam == VK_UP) {
+                PostPetEvent(liana::PetIpcEventType::kArrow, 2);
+            } else if (wParam == VK_DOWN) {
+                PostPetEvent(liana::PetIpcEventType::kArrow, 3);
+            } else {
+                PostPetEvent(liana::PetIpcEventType::kKey, static_cast<uint16_t>(wParam & 0xFFFFu));
+            }
+        }
+    }
     const liana::KeyAction act = core_.OnKeyDown(ev);
     *pfEaten = act.eaten ? TRUE : FALSE;
     ApplyKeyAction(pic, act);

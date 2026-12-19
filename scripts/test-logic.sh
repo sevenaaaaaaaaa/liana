@@ -139,6 +139,21 @@ else
     else
       echo "✗ windows-ime-core 断言失败"; sed 's/^/    /' "$OUT/windows-ime-core.out" | head -12; FAILED=$((FAILED+1))
     fi
+
+    WIN_PET_BIN="$OUT/windows-pet-core"
+    clang++ -std=c++17 -Wall -Wextra -Werror \
+      -I"$ROOT/platforms/windows" \
+      platforms/windows/tests/pet_core_tests.cpp \
+      platforms/windows/pet_core.cpp \
+      platforms/windows/config.cpp \
+      -o "$WIN_PET_BIN" 2>"$OUT/windows-pet-core.log"
+    if [[ ! -x "$WIN_PET_BIN" ]]; then
+      echo "✗ windows-pet-core 编译失败"; sed 's/^/    /' "$OUT/windows-pet-core.log" | head -20; FAILED=$((FAILED+1))
+    elif "$WIN_PET_BIN" >"$OUT/windows-pet-core.out" 2>&1; then
+      echo "✓ windows-pet-core"; head -1 "$OUT/windows-pet-core.out"; PASSED=$((PASSED+1))
+    else
+      echo "✗ windows-pet-core 断言失败"; sed 's/^/    /' "$OUT/windows-pet-core.out" | head -12; FAILED=$((FAILED+1))
+    fi
   else
     echo "⚠ 跳过 windows-ime-core（缺少 clang++）"
   fi

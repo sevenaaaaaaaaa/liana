@@ -81,6 +81,12 @@ void ClampConfig(LianaConfig& cfg) {
         cfg.translation_lang != "ru") {
         cfg.translation_lang = "en";
     }
+    if (cfg.pet_style != "moss" && cfg.pet_style != "sakura" &&
+        cfg.pet_style != "amber" && cfg.pet_style != "obsidian") {
+        cfg.pet_style = "moss";
+    }
+    if (cfg.pet_size < 88) cfg.pet_size = 88;
+    if (cfg.pet_size > 200) cfg.pet_size = 200;
 }
 
 LianaConfig ParseConfigIni(const std::string& content) {
@@ -102,6 +108,7 @@ LianaConfig ParseConfigIni(const std::string& content) {
         else if (key == "target_language") cfg.target_language = ToLowerAscii(val);
         else if (key == "page_size") cfg.page_size = ParseInt(val, cfg.page_size);
         else if (key == "predictions_enabled") cfg.predictions_enabled = ParseBool(val, cfg.predictions_enabled);
+        else if (key == "prediction_auto_hide") cfg.prediction_auto_hide = ParseBool(val, cfg.prediction_auto_hide);
         else if (key == "prediction_digit_select") cfg.prediction_digit_select = ParseBool(val, cfg.prediction_digit_select);
         else if (key == "full_width_punctuation") cfg.full_width_punctuation = ParseBool(val, cfg.full_width_punctuation);
         else if (key == "shift_toggle_en") cfg.shift_toggle_en = ParseBool(val, cfg.shift_toggle_en);
@@ -113,6 +120,15 @@ LianaConfig ParseConfigIni(const std::string& content) {
         else if (key == "font_size") cfg.font_size = ParseInt(val, cfg.font_size);
         else if (key == "show_translation_line") cfg.show_translation_line = ParseBool(val, cfg.show_translation_line);
         else if (key == "translation_lang") cfg.translation_lang = ToLowerAscii(val);
+        else if (key == "pet_enabled") cfg.pet_enabled = ParseBool(val, cfg.pet_enabled);
+        else if (key == "pet_quiet") cfg.pet_quiet = ParseBool(val, cfg.pet_quiet);
+        else if (key == "pet_follow_mouse") cfg.pet_follow_mouse = ParseBool(val, cfg.pet_follow_mouse);
+        else if (key == "pet_roam") cfg.pet_roam = ParseBool(val, cfg.pet_roam);
+        else if (key == "pet_break_reminder") cfg.pet_break_reminder = ParseBool(val, cfg.pet_break_reminder);
+        else if (key == "pet_style") cfg.pet_style = ToLowerAscii(val);
+        else if (key == "pet_size") cfg.pet_size = ParseInt(val, cfg.pet_size);
+        else if (key == "pet_x") cfg.pet_x = ParseInt(val, cfg.pet_x);
+        else if (key == "pet_y") cfg.pet_y = ParseInt(val, cfg.pet_y);
     }
     ClampConfig(cfg);
     return cfg;
@@ -129,6 +145,7 @@ std::string SerializeConfigIni(const LianaConfig& in_cfg) {
     oss << "target_language=" << cfg.target_language << "\n";
     oss << "page_size=" << cfg.page_size << "\n";
     oss << "predictions_enabled=" << (cfg.predictions_enabled ? "1" : "0") << "\n";
+    oss << "prediction_auto_hide=" << (cfg.prediction_auto_hide ? "1" : "0") << "\n";
     oss << "prediction_digit_select=" << (cfg.prediction_digit_select ? "1" : "0") << "\n";
     oss << "full_width_punctuation=" << (cfg.full_width_punctuation ? "1" : "0") << "\n";
     oss << "shift_toggle_en=" << (cfg.shift_toggle_en ? "1" : "0") << "\n";
@@ -140,6 +157,15 @@ std::string SerializeConfigIni(const LianaConfig& in_cfg) {
     oss << "font_size=" << cfg.font_size << "\n";
     oss << "show_translation_line=" << (cfg.show_translation_line ? "1" : "0") << "\n";
     oss << "translation_lang=" << cfg.translation_lang << "\n";
+    oss << "pet_enabled=" << (cfg.pet_enabled ? "1" : "0") << "\n";
+    oss << "pet_quiet=" << (cfg.pet_quiet ? "1" : "0") << "\n";
+    oss << "pet_follow_mouse=" << (cfg.pet_follow_mouse ? "1" : "0") << "\n";
+    oss << "pet_roam=" << (cfg.pet_roam ? "1" : "0") << "\n";
+    oss << "pet_break_reminder=" << (cfg.pet_break_reminder ? "1" : "0") << "\n";
+    oss << "pet_style=" << cfg.pet_style << "\n";
+    oss << "pet_size=" << cfg.pet_size << "\n";
+    oss << "pet_x=" << cfg.pet_x << "\n";
+    oss << "pet_y=" << cfg.pet_y << "\n";
     return oss.str();
 }
 
@@ -253,6 +279,9 @@ std::string GetAppModePathUtf8() { return GetAppDataDirUtf8() + "\\app_mode.tsv"
 std::string GetEvolutionPathUtf8() { return GetAppDataDirUtf8() + "\\evolution.tsv"; }
 std::string GetNutritionPathUtf8() { return GetAppDataDirUtf8() + "\\nutrition.tsv"; }
 std::string GetDictVersionStampPathUtf8() { return GetAppDataDirUtf8() + "\\.dict_version"; }
+std::string GetPetStatsPathUtf8() { return GetAppDataDirUtf8() + "\\pet_stats.ini"; }
+std::string GetPetStatePathUtf8() { return GetAppDataDirUtf8() + "\\pet_state.ini"; }
+std::string GetWishlistPathUtf8() { return GetAppDataDirUtf8() + "\\wishlist.txt"; }
 
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8) {
     if (path_utf8.empty()) return 0;
@@ -285,6 +314,12 @@ std::string GetBundledDictPacksDirUtf8(void* hmodule) {
     const std::string dir = GetModuleDirUtf8(hmodule);
     if (dir.empty()) return {};
     return dir + "\\DictPacks";
+}
+
+std::string GetBundledPetExePathUtf8(void* hmodule) {
+    const std::string dir = GetModuleDirUtf8(hmodule);
+    if (dir.empty()) return {};
+    return dir + "\\liana-pet.exe";
 }
 
 void NotifyLianaConfigChanged() {

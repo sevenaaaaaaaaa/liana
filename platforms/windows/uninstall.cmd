@@ -12,15 +12,16 @@ if errorlevel 1 (
 
 set "DST=%ProgramFiles%\Liana"
 
-echo ==> 1/3 反注册 TSF 文本服务
+echo ==^> 1/3 退出桌宠并反注册 TSF 文本服务
+taskkill /F /IM liana-pet.exe >nul 2>&1
 if exist "%DST%\liana_tsf.dll" (
     regsvr32 /u /s "%DST%\liana_tsf.dll"
 )
 
-echo ==> 2/3 移除开始菜单快捷方式
+echo ==^> 2/3 移除开始菜单快捷方式
 powershell -NoProfile -Command ^
-    "$p = [Environment]::GetFolderPath('CommonPrograms') + '\Liana Settings.lnk';" ^
-    "if (Test-Path $p) { Remove-Item $p -Force }" >nul 2>&1
+    "$base = [Environment]::GetFolderPath('CommonPrograms');" ^
+    "foreach ($n in @('Liana Settings.lnk','Liana Pet.lnk')) { $p = Join-Path $base $n; if (Test-Path $p) { Remove-Item $p -Force } }" >nul 2>&1
 
 echo ==> 3/3 清理程序目录（保留 %%APPDATA%%\Liana 下的个人词库与设置）
 if exist "%DST%" (

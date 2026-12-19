@@ -9,12 +9,15 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <string>
 #include <vector>
 
 #include "config.h"
 #include "ime_core.h"
 #include "liana.h"
+#include "pet_core.h"
 #include "theme_palette.h"
 
 namespace {
@@ -200,6 +203,7 @@ constexpr int kIdModeCombo = 201;
 constexpr int kIdTradCheck = 202;
 constexpr int kIdMultiEnCheck = 203;
 constexpr int kIdPredCheck = 204;
+constexpr int kIdPredAutoHideCheck = 210;
 constexpr int kIdPredDigitCheck = 205;
 constexpr int kIdPunctCheck = 206;
 constexpr int kIdShiftToggleCheck = 207;
@@ -215,7 +219,19 @@ constexpr int kIdFontSizeCombo = 305;
 constexpr int kIdTransLineCheck = 306;
 constexpr int kIdTransLangCombo = 307;
 
-// Tab 2: 词库管理
+// Tab 2: 桌宠与伴打
+constexpr int kIdPetEnabledCheck = 351;
+constexpr int kIdPetStyleCombo = 352;
+constexpr int kIdPetSizeCombo = 353;
+constexpr int kIdPetQuietCheck = 354;
+constexpr int kIdPetFollowCheck = 355;
+constexpr int kIdPetRoamCheck = 356;
+constexpr int kIdPetBreakCheck = 357;
+constexpr int kIdPetStatsLabel = 358;
+constexpr int kIdPetLaunchBtn = 359;
+constexpr int kIdPetChatBtn = 360;
+
+// Tab 3: 词库管理
 constexpr int kIdDictStatsLabel = 401;
 constexpr int kIdPackCheckBase = 410;  // 6 个官方词包
 constexpr int kIdImportDictBtn = 420;
@@ -240,7 +256,7 @@ struct SettingsAppState {
     std::vector<LanguageItem> langs;
     std::vector<UserDictEntry> user_dicts;
 
-    std::vector<HWND> tab_controls[4];
+    std::vector<HWND> tab_controls[5];
     int active_tab = 0;
 };
 
@@ -255,7 +271,7 @@ HWND AddCtrl(int tab_idx, const wchar_t* cls, const wchar_t* text, DWORD style,
     if (ctrl && g_app.font) {
         SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font), TRUE);
     }
-    if (tab_idx >= 0 && tab_idx < 4 && ctrl) {
+    if (tab_idx >= 0 && tab_idx < 5 && ctrl) {
         g_app.tab_controls[tab_idx].push_back(ctrl);
     }
     return ctrl;
@@ -263,11 +279,44 @@ HWND AddCtrl(int tab_idx, const wchar_t* cls, const wchar_t* text, DWORD style,
 
 void ShowTabPage(int idx) {
     g_app.active_tab = idx;
-    for (int t = 0; t < 4; ++t) {
+    for (int t = 0; t < 5; ++t) {
         const int cmd = (t == idx) ? SW_SHOW : SW_HIDE;
         for (HWND h : g_app.tab_controls[t]) {
             ShowWindow(h, cmd);
         }
+    }
+}
+
+void RefreshPetTabStatsUi() {
+    PetStatsTracker st;
+    std::string raw;
+    if (ReadTextFileUtf8(GetPetStatsPathUtf8(), &raw)) st.LoadIni(raw);
+    PetEmotionEngine emo;
+    std::string state;
+    if (ReadTextFileUtf8(GetPetStatePathUtf8(), &state)) emo.LoadIni(state);
+    const std::string today = FormatDayKeyUtc(static_cast<int64_t>(std::time(nullptr)));
+    const PetDayStats d = st.Today(today);
+    char buf[256]{};
+    std::snprintf(buf, sizeof(buf),
+                  "今日伴打：%d 字 / %d 键（少敲 %d 键）  |  亲密度：%s %s",
+                  d.chars, d.keys, d.saved, emo.LevelLabel().c_str(), emo.HeartsUtf8().c_str());
+    SetDlgItemTextW(g_app.hwnd, kIdPetStatsLabel, Utf8ToW(buf).c_str());
+}
+
+void LaunchPetExe(bool open_chat) {
+    HWND existing = FindWindowW(L"LianaPetWindowClass", nullptr);
+    if (existing) {
+        PostMessageW(existing, WM_APP + kPetIpcMessageOffset,
+                     static_cast<WPARAM>(PackPetIpcWParam(open_chat ? PetIpcEventType::kOpenChat : PetIpcEventType::kShowWindow)),
+                     0);
+        return;
+    }
+    const std::string exe = GetBundledPetExePathUtf8(g_app.hinst);
+    if (!exe.empty()) {
+        ShellExecuteW(g_app.hwnd, L"open", Utf8ToW(exe).c_str(),
+                      open_chat ? L"--chat" : nullptr,
+                      Utf8ToW(GetModuleDirUtf8(g_app.hinst)).c_str(),
+                      SW_SHOWNOACTIVATE);
     }
 }
 
@@ -319,6 +368,7 @@ void LoadUiFromConfig() {
     SendMessageW(GetDlgItem(g_app.hwnd, kIdTradCheck), BM_SETCHECK, g_app.cfg.traditional ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(GetDlgItem(g_app.hwnd, kIdMultiEnCheck), BM_SETCHECK, g_app.cfg.target_language == "en" ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(GetDlgItem(g_app.hwnd, kIdPredCheck), BM_SETCHECK, g_app.cfg.predictions_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPredAutoHideCheck), BM_SETCHECK, g_app.cfg.prediction_auto_hide ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(GetDlgItem(g_app.hwnd, kIdPredDigitCheck), BM_SETCHECK, g_app.cfg.prediction_digit_select ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(GetDlgItem(g_app.hwnd, kIdPunctCheck), BM_SETCHECK, g_app.cfg.full_width_punctuation ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(GetDlgItem(g_app.hwnd, kIdShiftToggleCheck), BM_SETCHECK, g_app.cfg.shift_toggle_en ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -354,6 +404,32 @@ void LoadUiFromConfig() {
         }
     }
     SendMessageW(GetDlgItem(g_app.hwnd, kIdTransLangCombo), CB_SETCURSEL, tl_sel, 0);
+
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetEnabledCheck), BM_SETCHECK, g_app.cfg.pet_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetQuietCheck), BM_SETCHECK, g_app.cfg.pet_quiet ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetFollowCheck), BM_SETCHECK, g_app.cfg.pet_follow_mouse ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetRoamCheck), BM_SETCHECK, g_app.cfg.pet_roam ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetBreakCheck), BM_SETCHECK, g_app.cfg.pet_break_reminder ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    const auto& pstyles = AllPetStyles();
+    int ps_sel = 0;
+    for (size_t i = 0; i < pstyles.size(); ++i) {
+        if (pstyles[i].id == g_app.cfg.pet_style) {
+            ps_sel = static_cast<int>(i);
+            break;
+        }
+    }
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetStyleCombo), CB_SETCURSEL, ps_sel, 0);
+
+    const int kPetSizes[] = {96, 116, 132, 156, 184};
+    int psz_sel = 2;
+    for (int i = 0; i < 5; ++i) {
+        if (std::abs(g_app.cfg.pet_size - kPetSizes[i]) <= 10) {
+            psz_sel = i;
+            break;
+        }
+    }
+    SendMessageW(GetDlgItem(g_app.hwnd, kIdPetSizeCombo), CB_SETCURSEL, psz_sel, 0);
 }
 
 void SaveConfigFromUi() {
@@ -366,6 +442,7 @@ void SaveConfigFromUi() {
     g_app.cfg.traditional = (SendMessageW(GetDlgItem(g_app.hwnd, kIdTradCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
     g_app.cfg.target_language = (SendMessageW(GetDlgItem(g_app.hwnd, kIdMultiEnCheck), BM_GETCHECK, 0, 0) == BST_CHECKED) ? "en" : "off";
     g_app.cfg.predictions_enabled = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPredCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.cfg.prediction_auto_hide = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPredAutoHideCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
     g_app.cfg.prediction_digit_select = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPredDigitCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
     g_app.cfg.full_width_punctuation = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPunctCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
     g_app.cfg.shift_toggle_en = (SendMessageW(GetDlgItem(g_app.hwnd, kIdShiftToggleCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -390,8 +467,26 @@ void SaveConfigFromUi() {
     const int tl_sel = static_cast<int>(SendMessageW(GetDlgItem(g_app.hwnd, kIdTransLangCombo), CB_GETCURSEL, 0, 0));
     if (tl_sel >= 0 && tl_sel < 7) g_app.cfg.translation_lang = kTransLangs[tl_sel];
 
+    g_app.cfg.pet_enabled = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPetEnabledCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.cfg.pet_quiet = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPetQuietCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.cfg.pet_follow_mouse = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPetFollowCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.cfg.pet_roam = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPetRoamCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.cfg.pet_break_reminder = (SendMessageW(GetDlgItem(g_app.hwnd, kIdPetBreakCheck), BM_GETCHECK, 0, 0) == BST_CHECKED);
+
+    const auto& pstyles = AllPetStyles();
+    const int ps_sel = static_cast<int>(SendMessageW(GetDlgItem(g_app.hwnd, kIdPetStyleCombo), CB_GETCURSEL, 0, 0));
+    if (ps_sel >= 0 && ps_sel < static_cast<int>(pstyles.size())) {
+        g_app.cfg.pet_style = pstyles[static_cast<size_t>(ps_sel)].id;
+    }
+    const int kPetSizes[] = {96, 116, 132, 156, 184};
+    const int psz_sel = static_cast<int>(SendMessageW(GetDlgItem(g_app.hwnd, kIdPetSizeCombo), CB_GETCURSEL, 0, 0));
+    if (psz_sel >= 0 && psz_sel < 5) g_app.cfg.pet_size = kPetSizes[psz_sel];
+
     SaveConfigToPath(GetConfigFilePathUtf8(), g_app.cfg);
     NotifyLianaConfigChanged();
+    if (g_app.cfg.pet_enabled) {
+        LaunchPetExe(false);
+    }
 }
 
 void HandleImportDictDialog() {
@@ -489,10 +584,11 @@ void BuildControls() {
     const wchar_t* kTabTitles[] = {
         L"\x8F93\x5165\x4E0E\x4E60\x60EF",   // 输入与习惯
         L"\x5019\x9009\x7A97\x5916\x89C2",   // 候选窗外观
+        L"\x684C\x5BA0\x4E0E\x4F34\x6253",   // 桌宠与伴打
         L"\x8BCD\x5E93\x7BA1\x7406",         // 词库管理
         L"\x5907\x4EFD\x4E0E\x7CFB\x7EDF"    // 备份与系统
     };
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         TCITEMW ti{};
         ti.mask = TCIF_TEXT;
         ti.pszText = const_cast<wchar_t*>(kTabTitles[i]);
@@ -500,19 +596,20 @@ void BuildControls() {
     }
 
     // ---- Tab 0: 输入与习惯 ----
-    AddCtrl(0, L"STATIC", L"\x9ED8\x8BA4\x8F93\x5165\x65B9\x6848\xFF1A", 0, 32, 58, 120, 22, 0);
-    HWND mode_cb = AddCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 160, 54, 220, 220, kIdModeCombo);
+    AddCtrl(0, L"STATIC", L"\x9ED8\x8BA4\x8F93\x5165\x65B9\x6848\xFF1A", 0, 32, 54, 120, 22, 0);
+    HWND mode_cb = AddCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 160, 50, 220, 220, kIdModeCombo);
     for (const auto& lang : g_app.langs) {
         SendMessageW(mode_cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToW(lang.label + " (" + lang.id + ")").c_str()));
     }
-    AddCtrl(0, L"BUTTON", L"\x7E41\x4F53\x8F93\x51FA\xFF08\x5FEB\x6377\x952E Ctrl+Shift+F\xFF09", BS_AUTOCHECKBOX, 32, 94, 460, 24, kIdTradCheck);
-    AddCtrl(0, L"BUTTON", L"\x591A\x8BED\x8A00\x5019\x9009\xFF1A\x4E2D\x6587\x5019\x9009\x672B\x5C3E\x9644\x5E26\x82F1\x6587\x8BCD\x4E49\xFF08\x4E2D\x6587\x6001\x4E09\x51FB l \x5FEB\x901F\x5207\x6362\xFF09", BS_AUTOCHECKBOX, 32, 126, 490, 24, kIdMultiEnCheck);
-    AddCtrl(0, L"BUTTON", L"\x542F\x7528\x79BB\x7EBF\x94FE\x5F0F\x8054\x60F3\x8BCD\xFF08\x4E0A\x5C4F\x540E\x975E\x4FB5\x5165\x5F0F\x5C55\x793A\xFF0C\x6309 \x2193 / Tab \x6FC0\x6D3B\xFF09", BS_AUTOCHECKBOX, 32, 158, 490, 24, kIdPredCheck);
-    AddCtrl(0, L"BUTTON", L"\x8054\x60F3\x6761\x5141\x8BB8\x6570\x5B57\x952E 1-9 \x76F4\x9009\xFF08\x9ED8\x8BA4\x5173\x95ED\x9632\x8BEF\x89E6\xFF09", BS_AUTOCHECKBOX, 52, 188, 460, 24, kIdPredDigitCheck);
-    AddCtrl(0, L"BUTTON", L"\x4E2D\x6587\x6A21\x5F0F\x4F7F\x7528\x5168\x89D2\x6807\x70B9\xFF08\x6570\x5B57\x540E\x5C0F\x6570\x70B9\x81EA\x52A8\x4FDD\x7559\x534A\x89D2\xFF0C" L"Ctrl+. \x5207\x6362\xFF09", BS_AUTOCHECKBOX, 32, 220, 490, 24, kIdPunctCheck);
-    AddCtrl(0, L"BUTTON", L"\x5355\x51FB Shift \x952E\x5FEB\x901F\x5207\x6362\x4E2D / \x82F1\x6587", BS_AUTOCHECKBOX, 32, 252, 460, 24, kIdShiftToggleCheck);
-    AddCtrl(0, L"BUTTON", L"\x6309\x5E94\x7528\x81EA\x52A8\x8BB0\x5FC6\x4E2D\x82F1\x6587\x6A21\x5F0F\xFF08\x5168\x672C\x5730\x7EDF\x8BA1\xFF09", BS_AUTOCHECKBOX, 32, 284, 460, 24, kIdAppModeCheck);
-    AddCtrl(0, L"BUTTON", L"\x542F\x7528\x300C\x77E5\x4F60\x300D\x81EA\x8FDB\x5316\x5B66\x4E60\xFF08\x6839\x636E\x9009\x8BCD\x4E0E\x5220\x6539\x4F18\x5316\x540C\x5C42\x6392\x5E8F\xFF09", BS_AUTOCHECKBOX, 32, 316, 490, 24, kIdEvoCheck);
+    AddCtrl(0, L"BUTTON", L"\x7E41\x4F53\x8F93\x51FA\xFF08\x5FEB\x6377\x952E Ctrl+Shift+F\xFF09", BS_AUTOCHECKBOX, 32, 86, 460, 22, kIdTradCheck);
+    AddCtrl(0, L"BUTTON", L"\x591A\x8BED\x8A00\x5019\x9009\xFF1A\x4E2D\x6587\x5019\x9009\x672B\x5C3E\x9644\x5E26\x82F1\x6587\x8BCD\x4E49\xFF08\x4E2D\x6587\x6001\x4E09\x51FB l \x5FEB\x901F\x5207\x6362\xFF09", BS_AUTOCHECKBOX, 32, 114, 490, 22, kIdMultiEnCheck);
+    AddCtrl(0, L"BUTTON", L"\x542F\x7528\x79BB\x7EBF\x94FE\x5F0F\x8054\x60F3\x8BCD\xFF08\x4E0A\x5C4F\x540E\x975E\x4FB5\x5165\x5F0F\x5C55\x793A\xFF0C\x6309 \x2193 / Tab \x6FC0\x6D3B\xFF09", BS_AUTOCHECKBOX, 32, 142, 490, 22, kIdPredCheck);
+    AddCtrl(0, L"BUTTON", Utf8ToW("无操作 1.8 秒自动收起联想窗（4 字以上完整词组不自动弹出）").c_str(), BS_AUTOCHECKBOX, 52, 168, 470, 22, kIdPredAutoHideCheck);
+    AddCtrl(0, L"BUTTON", L"\x8054\x60F3\x6761\x5141\x8BB8\x6570\x5B57\x952E 1-9 \x76F4\x9009\xFF08\x9ED8\x8BA4\x5173\x95ED\x9632\x8BEF\x89E6\xFF09", BS_AUTOCHECKBOX, 52, 194, 460, 22, kIdPredDigitCheck);
+    AddCtrl(0, L"BUTTON", L"\x4E2D\x6587\x6A21\x5F0F\x4F7F\x7528\x5168\x89D2\x6807\x70B9\xFF08\x6570\x5B57\x540E\x5C0F\x6570\x70B9\x81EA\x52A8\x4FDD\x7559\x534A\x89D2\xFF0C" L"Ctrl+. \x5207\x6362\xFF09", BS_AUTOCHECKBOX, 32, 224, 490, 22, kIdPunctCheck);
+    AddCtrl(0, L"BUTTON", L"\x5355\x51FB Shift \x952E\x5FEB\x901F\x5207\x6362\x4E2D / \x82F1\x6587", BS_AUTOCHECKBOX, 32, 254, 460, 22, kIdShiftToggleCheck);
+    AddCtrl(0, L"BUTTON", L"\x6309\x5E94\x7528\x81EA\x52A8\x8BB0\x5FC6\x4E2D\x82F1\x6587\x6A21\x5F0F\xFF08\x5168\x672C\x5730\x7EDF\x8BA1\xFF09", BS_AUTOCHECKBOX, 32, 284, 460, 22, kIdAppModeCheck);
+    AddCtrl(0, L"BUTTON", L"\x542F\x7528\x300C\x77E5\x4F60\x300D\x81EA\x8FDB\x5316\x5B66\x4E60\xFF08\x6839\x636E\x9009\x8BCD\x4E0E\x5220\x6539\x4F18\x5316\x540C\x5C42\x6392\x5E8F\xFF09", BS_AUTOCHECKBOX, 32, 314, 490, 22, kIdEvoCheck);
 
     // ---- Tab 1: 候选窗外观 ----
     AddCtrl(1, L"STATIC", L"\x6DF1\x6D45\x5916\x89C2\xFF1A", 0, 32, 60, 120, 22, 0);
@@ -549,28 +646,49 @@ void BuildControls() {
         SendMessageW(tl_cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lbl));
     }
 
-    // ---- Tab 2: 词库管理 ----
-    AddCtrl(2, L"STATIC", L"", 0, 28, 52, 505, 22, kIdDictStatsLabel);
-    AddCtrl(2, L"STATIC", L"\x5B98\x65B9\x9886\x57DF\x8BCD\x5305\xFF08\x52FE\x9009\x5373\x523B\x70ED\x91CD\x8F7D\xFF0C\x65E0\x9700\x91CD\x542F\x5E94\x7528\xFF09\xFF1A", 0, 28, 82, 500, 20, 0);
+    // ---- Tab 2: 桌宠与伴打 ----
+    AddCtrl(2, L"STATIC", L"", 0, 32, 54, 496, 22, kIdPetStatsLabel);
+    AddCtrl(2, L"BUTTON", Utf8ToW("启用桌面伴打桌宠（仅接收按键节奏计数，绝不读取输入内容）").c_str(), BS_AUTOCHECKBOX, 32, 86, 496, 24, kIdPetEnabledCheck);
+    AddCtrl(2, L"STATIC", Utf8ToW("桌宠形象：").c_str(), 0, 32, 124, 110, 22, 0);
+    HWND pstyle_cb = AddCtrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST, 150, 120, 240, 180, kIdPetStyleCombo);
+    for (const auto& st : AllPetStyles()) {
+        SendMessageW(pstyle_cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToW(st.name + " — " + st.tagline).c_str()));
+    }
+    AddCtrl(2, L"STATIC", Utf8ToW("桌宠尺寸：").c_str(), 0, 32, 160, 110, 22, 0);
+    HWND psize_cb = AddCtrl(2, L"COMBOBOX", L"", CBS_DROPDOWNLIST, 150, 156, 140, 160, kIdPetSizeCombo);
+    const wchar_t* kPetSizeLabels[] = {L"小巧 (96 px)", L"紧凑 (116 px)", L"标准 (132 px)", L"舒适 (156 px)", L"大号 (184 px)"};
+    for (const auto* lbl : kPetSizeLabels) {
+        SendMessageW(psize_cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lbl));
+    }
+    AddCtrl(2, L"BUTTON", Utf8ToW("安静模式（只做伴打动作与情绪符号，不主动冒泡说话）").c_str(), BS_AUTOCHECKBOX, 32, 198, 490, 24, kIdPetQuietCheck);
+    AddCtrl(2, L"BUTTON", Utf8ToW("目光跟随鼠标光标（空闲自动降至 4 FPS 省电）").c_str(), BS_AUTOCHECKBOX, 32, 228, 490, 24, kIdPetFollowCheck);
+    AddCtrl(2, L"BUTTON", Utf8ToW("空闲时偶尔在屏幕底部溜达").c_str(), BS_AUTOCHECKBOX, 32, 258, 490, 24, kIdPetRoamCheck);
+    AddCtrl(2, L"BUTTON", Utf8ToW("连续打字 45 分钟温馨提醒休息").c_str(), BS_AUTOCHECKBOX, 32, 288, 490, 24, kIdPetBreakCheck);
+    AddCtrl(2, L"BUTTON", Utf8ToW("启动 / 唤出桌宠").c_str(), BS_PUSHBUTTON, 32, 334, 150, 32, kIdPetLaunchBtn);
+    AddCtrl(2, L"BUTTON", Utf8ToW("和桌宠聊天（改设置）").c_str(), BS_PUSHBUTTON, 196, 334, 175, 32, kIdPetChatBtn);
+
+    // ---- Tab 3: 词库管理 ----
+    AddCtrl(3, L"STATIC", L"", 0, 28, 52, 505, 22, kIdDictStatsLabel);
+    AddCtrl(3, L"STATIC", L"\x5B98\x65B9\x9886\x57DF\x8BCD\x5305\xFF08\x52FE\x9009\x5373\x523B\x70ED\x91CD\x8F7D\xFF0C\x65E0\x9700\x91CD\x542F\x5E94\x7528\xFF09\xFF1A", 0, 28, 82, 500, 20, 0);
 
     const auto& packs = OfficialDictPacks();
     for (size_t i = 0; i < packs.size(); ++i) {
         const int col = static_cast<int>(i % 2);
         const int row = static_cast<int>(i / 2);
-        AddCtrl(2, L"BUTTON", Utf8ToW(packs[i].title_utf8).c_str(), BS_AUTOCHECKBOX,
+        AddCtrl(3, L"BUTTON", Utf8ToW(packs[i].title_utf8).c_str(), BS_AUTOCHECKBOX,
                 28 + col * 255, 108 + row * 28, 240, 22, kIdPackCheckBase + static_cast<int>(i));
     }
 
-    AddCtrl(2, L"STATIC", L"\x7528\x6237\x81EA\x5B9A\x4E49\x8BCD\x5E93\xFF08\x652F\x6301\x641C\x72D7 .scel / Rime .dict.yaml / TSV / TXT / IFD\xFF09\xFF1A", 0, 28, 204, 505, 20, 0);
-    AddCtrl(2, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, 28, 228, 505, 140, kIdUserDictList, WS_EX_CLIENTEDGE);
-    AddCtrl(2, L"BUTTON", L"\x5BFC\x5165\x8BCD\x5E93...", BS_PUSHBUTTON, 28, 378, 115, 30, kIdImportDictBtn);
-    AddCtrl(2, L"BUTTON", L"\x542F\x7528 / \x505C\x7528", BS_PUSHBUTTON, 152, 378, 105, 30, kIdToggleDictBtn);
-    AddCtrl(2, L"BUTTON", L"\x5220\x9664\x8BCD\x5E93", BS_PUSHBUTTON, 266, 378, 95, 30, kIdDeleteDictBtn);
-    AddCtrl(2, L"BUTTON", L"\x6253\x5F00\x8BCD\x5E93\x76EE\x5F55", BS_PUSHBUTTON, 370, 378, 120, 30, kIdOpenDictDirBtn);
+    AddCtrl(3, L"STATIC", L"\x7528\x6237\x81EA\x5B9A\x4E49\x8BCD\x5E93\xFF08\x652F\x6301\x641C\x72D7 .scel / Rime .dict.yaml / TSV / TXT / IFD\xFF09\xFF1A", 0, 28, 204, 505, 20, 0);
+    AddCtrl(3, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, 28, 228, 505, 140, kIdUserDictList, WS_EX_CLIENTEDGE);
+    AddCtrl(3, L"BUTTON", L"\x5BFC\x5165\x8BCD\x5E93...", BS_PUSHBUTTON, 28, 378, 115, 30, kIdImportDictBtn);
+    AddCtrl(3, L"BUTTON", L"\x542F\x7528 / \x505C\x7528", BS_PUSHBUTTON, 152, 378, 105, 30, kIdToggleDictBtn);
+    AddCtrl(3, L"BUTTON", L"\x5220\x9664\x8BCD\x5E93", BS_PUSHBUTTON, 266, 378, 95, 30, kIdDeleteDictBtn);
+    AddCtrl(3, L"BUTTON", L"\x6253\x5F00\x8BCD\x5E93\x76EE\x5F55", BS_PUSHBUTTON, 370, 378, 120, 30, kIdOpenDictDirBtn);
 
-    // ---- Tab 3: 备份与系统 ----
-    AddCtrl(3, L"BUTTON", L"\x5BFC\x51FA\x7528\x6237\x8BCD\x9891\x5907\x4EFD...", BS_PUSHBUTTON, 32, 60, 190, 32, kIdExportBackupBtn);
-    AddCtrl(3, L"BUTTON", L"\x5BFC\x5165\x5E76\x5408\x5E76\x5907\x4EFD...", BS_PUSHBUTTON, 236, 60, 190, 32, kIdImportBackupBtn);
+    // ---- Tab 4: 备份与系统 ----
+    AddCtrl(4, L"BUTTON", L"\x5BFC\x51FA\x7528\x6237\x8BCD\x9891\x5907\x4EFD...", BS_PUSHBUTTON, 32, 60, 190, 32, kIdExportBackupBtn);
+    AddCtrl(4, L"BUTTON", L"\x5BFC\x5165\x5E76\x5408\x5E76\x5907\x4EFD...", BS_PUSHBUTTON, 236, 60, 190, 32, kIdImportBackupBtn);
 
     std::string info = "\xE6\x9D\xBE\xE8\x90\x9D\xE8\xBE\x93\xE5\x85\xA5\xE6\xB3\x95 (Liana) Windows\r\n";
     info += "\xE5\x86\x85\xE6\xA0\xB8\xE7\x89\x88\xE6\x9C\xAC\xEF\xBC\x9A";
@@ -587,7 +705,7 @@ void BuildControls() {
             "  \xE2\x80\xA2 Ctrl+Shift+1..9 / \xE5\x80\x99\xE9\x80\x89\xE5\x8F\xB3\xE9\x94\xAE\xEF\xBC\x9A\xE9\x92\x89\xE9\x80\x89\xE6\x88\x96\xE5\xB1\x8F\xE8\x94\xBD\xE5\x80\x99\xE9\x80\x89\xE8\xAF\x8D\r\n"
             "  \xE2\x80\xA2 Ctrl+Alt+V\xEF\xBC\x9A\xE6\x8B\x89\xE5\x8F\x96\xE5\xB1\x80\xE5\x9F\x9F\xE7\xBD\x91 Mac \xE5\x89\xAA\xE8\xB4\xB4\xE6\x9D\xBF\xE5\xB9\xB6\xE7\x9B\xB4\xE6\x8E\xA5\xE4\xB8\x8A\xE5\xB1\x8F\r\n"
             "  \xE2\x80\xA2 \xE9\x9A\x90\xE7\xA7\x81\xE6\x89\xBF\xE8\xAF\xBA\xEF\xBC\x9A\xE5\x85\xA8\xE6\x9C\xAC\xE5\x9C\xB0\xE7\xA6\xBB\xE7\xBA\xBF\xE6\x9E\xB6\xE6\x9E\x84\xEF\xBC\x8C\xE6\x97\xA0\xE4\xBA\x91\xE7\xAB\xAF\xE4\xB8\x8A\xE6\x8A\xA5";
-    AddCtrl(3, L"EDIT", Utf8ToW(info).c_str(), ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER,
+    AddCtrl(4, L"EDIT", Utf8ToW(info).c_str(), ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER,
             32, 108, 496, 290, kIdStatusText);
 
     // 底部公共按钮
@@ -605,6 +723,7 @@ void BuildControls() {
     SendMessageW(close_btn, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.font), TRUE);
 
     LoadUiFromConfig();
+    RefreshPetTabStatsUi();
     RefreshDictTabUi();
     ShowTabPage(0);
 }
@@ -616,7 +735,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (nm && nm->idFrom == kIdTab && nm->code == TCN_SELCHANGE) {
                 const int sel = TabCtrl_GetCurSel(g_app.tab);
                 ShowTabPage(sel);
-                if (sel == 2) RefreshDictTabUi();
+                if (sel == 2) RefreshPetTabStatsUi();
+                if (sel == 3) RefreshDictTabUi();
             }
             return 0;
         }
@@ -632,6 +752,14 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == kIdCloseBtn) {
                 DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == kIdPetLaunchBtn) {
+                LaunchPetExe(false);
+                return 0;
+            }
+            if (id == kIdPetChatBtn) {
+                LaunchPetExe(true);
                 return 0;
             }
             if (id >= kIdPackCheckBase && id < kIdPackCheckBase + static_cast<int>(OfficialDictPacks().size())) {
