@@ -29,7 +29,7 @@ dist/ target/  构建产物（gitignored）
 cargo test                                   # 内核测试（全绿是合并底线）
 
 # 质量闸门（.github/workflows/ci.yml 在每次 push/PR 都跑，本地同款）
-scripts/check-accuracy.sh                    # 整句准确率闸门：固定语料 120 句 + 仓库内剪枝模型，基线 51.7/70.0/92.0
+scripts/check-accuracy.sh                    # 整句准确率闸门：固定语料 120 句 + 仓库内剪枝模型（--no-rerank，跨机器可复现），基线 58.3/76.7/93.6
 scripts/check-native-artifacts.sh            # 签入的 Android .so / 鸿蒙 .a 必须覆盖内核全部 C ABI 符号
 scripts/test-logic.sh                        # Swift 纯逻辑回归（macOS 3 + iOS 2，不需要模拟器）
 cargo build --release -p liana-ffi           # 构建内核静态库

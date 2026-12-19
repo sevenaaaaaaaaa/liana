@@ -25,6 +25,13 @@
 # 准确率被无声压低。用 tools/check_corpus_pinyin.py 反推修复后，同一配置从 53.3% 升到 64.2%。
 # 该脚本已进 CI（语料格式闸门），防止再次腐烂。
 #
+# 2026-12-19 更正：上面的 64.2% 是在本机测的，eval-corpus 默认会自动挂载
+# ~/Library/Application Support/Liana/models/rerank/sentence-model.safetensors 神经重排模型，
+# CI 与没下载该模型的机器没有它，于是自 a961839 起 CI 每次都是 58.3% 而闸门一直红。
+# 闸门现在显式 --no-rerank，只量「词典 + 仓库内模型」，真正跨机器可复现：
+#   整句 Top-1 58.3% · Top-3 76.7% · 字准确率 93.6%（本机与 CI 一致）
+#   同配置挂上重排模型：64.2% / 76.7% / 94.5%（只作对照，不进闸门）
+#
 # 阈值取基线下方约 1 个百分点（延迟给到 25ms）：只拦真回归，不拦抖动。
 # 改阈值必须在同一次提交里说明原因。
 set -uo pipefail
@@ -32,14 +39,14 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-MIN_TOP1=63
+MIN_TOP1=57
 MIN_TOP3=75
 MIN_CHAR=93
 MAX_P95=25
 
 echo "==> 跑 liana-seed 固定语料（120 句，仓库内模型）"
 OUT="$(cargo run -q --release -p xtask -- eval-corpus \
-  --set liana-seed --lm platforms/ios/Vendor/LM/base.lm --show 0 2>&1 | tail -20)"
+  --set liana-seed --lm platforms/ios/Vendor/LM/base.lm --no-rerank --show 0 2>&1 | tail -20)"
 echo "$OUT" | grep -E '语料集|liana-seed|逐键延迟' || true
 
 LINE="$(echo "$OUT" | awk '/^  liana-seed/ {print; exit}')"
