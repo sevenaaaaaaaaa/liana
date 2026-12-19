@@ -36,6 +36,9 @@ const GUID GUID_LianaPreservedKeyPeerPull =
 const GUID GUID_LianaPreservedKeyQuickPanel =
     {0x6e44d9c1, 0x5f8a, 0x4b2c, {0x8c, 0x12, 0x90, 0xa1, 0xb2, 0xc3, 0xd4, 0x05}};
 
+const GUID GUID_LianaPreservedKeyVoice =
+    {0x6e44d9c1, 0x5f8a, 0x4b2c, {0x8c, 0x12, 0x90, 0xa1, 0xb2, 0xc3, 0xd4, 0x06}};
+
 // 标准微软 TSF COM/Category/Property GUID（固定不变，避免跨 SDK 版本的 LNK2001/LNK2005）
 const GUID GUID_LianaClsidInputProcessorProfiles =
     {0x33c53a50, 0xf456, 0x4884, {0xb0, 0x49, 0x85, 0xfd, 0x64, 0x3e, 0xcf, 0xed}};
@@ -82,6 +85,8 @@ constexpr UINT kMenuOpenSettings = 1005;
 constexpr UINT kMenuOpenPet = 1006;
 constexpr UINT kMenuOpenPetChat = 1007;
 constexpr UINT kMenuOpenQuickPanel = 1008;
+constexpr UINT kMenuOpenVoice = 1009;
+constexpr UINT kMenuOpenAiModels = 1010;
 constexpr UINT kMenuModeBase = 2000;
 
 void PostPetEvent(liana::PetIpcEventType type, uint16_t arg1 = 0, uint32_t arg2 = 0) {
@@ -420,6 +425,8 @@ public:
         const wchar_t* kPetShow = L"\x5524\x51FA\x677E\x841D\x684C\x5BA0";            // 唤出松萝桌宠
         const wchar_t* kPetChat = L"\x548C\x684C\x5BA0\x804A\x5929 (\x6539\x8BBE\x7F6E)..."; // 和桌宠聊天 (改设置)...
         const wchar_t* kQuick = L"\x5FEB\x6377\x529F\x80FD\x9762\x677F (Ctrl+`)";      // 快捷功能面板 (Ctrl+`)
+        const wchar_t* kVoice = L"\x79BB\x7EBF\x8BED\x97F3 / \x540C\x4F20 (Ctrl+Alt+S)"; // 离线语音 / 同传 (Ctrl+Alt+S)
+        const wchar_t* kAiModels = L"\x672C\x5730 AI \x6A21\x578B\x4E2D\x5FC3...";      // 本地 AI 模型中心...
         const wchar_t* kSettings = L"\x6253\x5F00\x677E\x841D\x8BBE\x7F6E\x4E0E\x8BCD\x5E93\x7BA1\x7406..."; // 打开松萝设置与词库管理...
 
         pMenu->AddMenuItem(kMenuToggleTrad, cfg.traditional ? TF_LBMENUF_CHECKED : 0,
@@ -431,6 +438,10 @@ public:
         pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
         pMenu->AddMenuItem(kMenuOpenQuickPanel, 0, nullptr, nullptr, kQuick,
                            static_cast<ULONG>(wcslen(kQuick)), nullptr);
+        pMenu->AddMenuItem(kMenuOpenVoice, 0, nullptr, nullptr, kVoice,
+                           static_cast<ULONG>(wcslen(kVoice)), nullptr);
+        pMenu->AddMenuItem(kMenuOpenAiModels, 0, nullptr, nullptr, kAiModels,
+                           static_cast<ULONG>(wcslen(kAiModels)), nullptr);
         pMenu->AddMenuItem(kMenuOpenPet, 0, nullptr, nullptr, kPetShow,
                            static_cast<ULONG>(wcslen(kPetShow)), nullptr);
         pMenu->AddMenuItem(kMenuOpenPetChat, 0, nullptr, nullptr, kPetChat,
@@ -452,6 +463,8 @@ public:
             case kMenuTogglePunct: owner_->TogglePunctuationFromUi(); break;
             case kMenuToggleMultiEn: owner_->ToggleTargetEnglishFromUi(); break;
             case kMenuOpenQuickPanel: owner_->OpenToolsApp(L"--quick"); break;
+            case kMenuOpenVoice: owner_->OpenAiApp(L"--voice"); break;
+            case kMenuOpenAiModels: owner_->OpenAiApp(L"--models"); break;
             case kMenuOpenPet: owner_->OpenPetApp(false); break;
             case kMenuOpenPetChat: owner_->OpenPetApp(true); break;
             case kMenuOpenSettings: owner_->OpenSettingsApp(); break;
@@ -520,6 +533,10 @@ private:
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kMenuOpenQuickPanel,
                     L"\x5FEB\x6377\x529F\x80FD\x9762\x677F (Ctrl+`)");
+        AppendMenuW(menu, MF_STRING, kMenuOpenVoice,
+                    L"\x79BB\x7EBF\x8BED\x97F3 / \x540C\x4F20 (Ctrl+Alt+S)");
+        AppendMenuW(menu, MF_STRING, kMenuOpenAiModels,
+                    L"\x672C\x5730 AI \x6A21\x578B\x4E2D\x5FC3...");
         AppendMenuW(menu, MF_STRING, kMenuOpenPet,
                     L"\x5524\x51FA\x677E\x841D\x684C\x5BA0");
         AppendMenuW(menu, MF_STRING, kMenuOpenPetChat,
@@ -749,6 +766,12 @@ bool CTextService::InitPreservedKeys() {
     qp.uModifiers = TF_MOD_CONTROL;
     const wchar_t qdesc[] = L"Liana Quick Panel";
     ks->PreserveKey(client_id_, GUID_LianaPreservedKeyQuickPanel, &qp, qdesc, static_cast<ULONG>(wcslen(qdesc)));
+
+    TF_PRESERVEDKEY vk{};
+    vk.uVKey = 'S';
+    vk.uModifiers = TF_MOD_CONTROL | TF_MOD_ALT;
+    const wchar_t vdesc[] = L"Liana Offline Voice Dictation";
+    ks->PreserveKey(client_id_, GUID_LianaPreservedKeyVoice, &vk, vdesc, static_cast<ULONG>(wcslen(vdesc)));
     ks->Release();
     return true;
 }
@@ -766,6 +789,11 @@ void CTextService::UninitPreservedKeys() {
         qp.uVKey = VK_OEM_3;
         qp.uModifiers = TF_MOD_CONTROL;
         ks->UnpreserveKey(GUID_LianaPreservedKeyQuickPanel, &qp);
+
+        TF_PRESERVEDKEY vk{};
+        vk.uVKey = 'S';
+        vk.uModifiers = TF_MOD_CONTROL | TF_MOD_ALT;
+        ks->UnpreserveKey(GUID_LianaPreservedKeyVoice, &vk);
         ks->Release();
     }
 }
@@ -1014,6 +1042,11 @@ void CTextService::OpenToolsApp(const wchar_t* arg) {
     ShellExecuteW(nullptr, L"open", exe.c_str(), arg, nullptr, SW_SHOWNORMAL);
 }
 
+void CTextService::OpenAiApp(const wchar_t* arg) {
+    const std::wstring exe = FindSiblingExe(L"liana-ai.exe");
+    ShellExecuteW(nullptr, L"open", exe.c_str(), arg, nullptr, SW_SHOWNORMAL);
+}
+
 void CTextService::EnsurePetRunningIfEnabled() {
     if (!core_.Config().pet_enabled) return;
     if (FindWindowW(L"LianaPetWindowClass", nullptr) != nullptr) return;
@@ -1111,6 +1144,11 @@ STDMETHODIMP CTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* 
     *pfEaten = FALSE;
     if (IsEqualGUID(rguid, GUID_LianaPreservedKeyQuickPanel)) {
         OpenToolsApp(L"--quick");
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+    if (IsEqualGUID(rguid, GUID_LianaPreservedKeyVoice)) {
+        OpenAiApp(L"--voice");
         *pfEaten = TRUE;
         return S_OK;
     }

@@ -22,6 +22,10 @@ liana-pet.exe (独立桌面伴打桌宠进程)
 liana-tools.exe (桌面效率工具集，Ctrl+` 随时呼出)
   ├── productivity_core.cpp       纯 C++17 剪贴板敏感过滤/暂存架 7 天清理/喂食术语提炼/SemVer 更新解析
   └── liana_tools.cpp             9 宫格快捷面板 / 剪贴板历史 / 暂存架 / WinRT 离线 OCR 喂食 / 知你隐私账本 / 手动更新检查
+
+liana-ai.exe (本地 AI 与离线语音中心，Ctrl+Alt+S 随时呼出，严格遵循 ADR-0004 零云 API)
+  ├── ai_core.cpp                 Rust 模型目录与内存推荐解析 / 127.0.0.1 环回守卫 / 长句重排护栏 / 代码模式口述
+  └── liana_ai.cpp                开源模型下载与 BCrypt SHA-256 校验 / 原生 WAV 录音 / Whisper·系统离线听写 / 英日同传
 ```
 
 ## 已对齐能力（对标 macOS / iOS v0.43.0）
@@ -41,6 +45,7 @@ liana-tools.exe (桌面效率工具集，Ctrl+` 随时呼出)
 | 局域网 Mac 剪贴板拉取（`Ctrl+Alt+V`） | ✅ | 配合 `liana-peer.exe` 直接插入当前光标并写入剪贴板 |
 | 独立桌面伴打桌宠（`liana-pet.exe`） | ✅ | 4 款松萝矢量形象、目光追随、伴打反应、好感度情绪、系统托盘与自然语言聊天改设置（零内容泄露 IPC） |
 | 桌面效率工具集（`liana-tools.exe` + `Ctrl+``） | ✅ | 9 宫格功能面板、剪贴板历史（自动过滤密钥）、7 天暂存架、离线 OCR 喂食学习、知你隐私账本、手动检查更新与 Inno Setup 安装向导 |
+| 本地 AI 与离线语音（`liana-ai.exe` + `Ctrl+Alt+S`） | ✅ | Rust 官方模型目录与 SHA-256 校验下载、127.0.0.1 `llama-server` 翻译与长句重排、本地 Whisper/系统离线语音、英日同传与代码口述 |
 
 ## 常用快捷键
 

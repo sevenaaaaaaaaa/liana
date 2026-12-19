@@ -25,6 +25,9 @@ extern const GUID GUID_LianaPreservedKeyPeerPull;
 // {6E44D9C1-5F8A-4B2C-8C12-90A1B2C3D405} Preserved Key: Ctrl+` Quick Panel
 extern const GUID GUID_LianaPreservedKeyQuickPanel;
 
+// {6E44D9C1-5F8A-4B2C-8C12-90A1B2C3D406} Preserved Key: Ctrl+Alt+S Offline Voice Dictation
+extern const GUID GUID_LianaPreservedKeyVoice;
+
 // 兼容不同 Windows SDK（含移除 msctf.lib 的 10.0.26100+）的标准 TSF 公开 GUID 常量
 extern const GUID GUID_LianaClsidInputProcessorProfiles;
 extern const GUID GUID_LianaClsidCategoryMgr;

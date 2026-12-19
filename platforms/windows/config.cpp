@@ -87,6 +87,12 @@ void ClampConfig(LianaConfig& cfg) {
     }
     if (cfg.pet_size < 88) cfg.pet_size = 88;
     if (cfg.pet_size > 200) cfg.pet_size = 200;
+    if (cfg.voice_interpret_lang != "en" && cfg.voice_interpret_lang != "ja") {
+        cfg.voice_interpret_lang = "off";
+    }
+    if (cfg.ai_server_url.empty()) {
+        cfg.ai_server_url = "http://127.0.0.1:18731";
+    }
 }
 
 LianaConfig ParseConfigIni(const std::string& content) {
@@ -130,6 +136,12 @@ LianaConfig ParseConfigIni(const std::string& content) {
         else if (key == "pet_x") cfg.pet_x = ParseInt(val, cfg.pet_x);
         else if (key == "pet_y") cfg.pet_y = ParseInt(val, cfg.pet_y);
         else if (key == "clipboard_history_enabled") cfg.clipboard_history_enabled = ParseBool(val, cfg.clipboard_history_enabled);
+        else if (key == "ai_rerank_enabled") cfg.ai_rerank_enabled = ParseBool(val, cfg.ai_rerank_enabled);
+        else if (key == "ai_server_url") cfg.ai_server_url = val;
+        else if (key == "ai_assist_model") cfg.ai_assist_model = val;
+        else if (key == "ai_speech_model") cfg.ai_speech_model = val;
+        else if (key == "voice_code_mode") cfg.voice_code_mode = ParseBool(val, cfg.voice_code_mode);
+        else if (key == "voice_interpret_lang") cfg.voice_interpret_lang = ToLowerAscii(val);
     }
     ClampConfig(cfg);
     return cfg;
@@ -168,6 +180,12 @@ std::string SerializeConfigIni(const LianaConfig& in_cfg) {
     oss << "pet_x=" << cfg.pet_x << "\n";
     oss << "pet_y=" << cfg.pet_y << "\n";
     oss << "clipboard_history_enabled=" << (cfg.clipboard_history_enabled ? "1" : "0") << "\n";
+    oss << "ai_rerank_enabled=" << (cfg.ai_rerank_enabled ? "1" : "0") << "\n";
+    oss << "ai_server_url=" << cfg.ai_server_url << "\n";
+    oss << "ai_assist_model=" << cfg.ai_assist_model << "\n";
+    oss << "ai_speech_model=" << cfg.ai_speech_model << "\n";
+    oss << "voice_code_mode=" << (cfg.voice_code_mode ? "1" : "0") << "\n";
+    oss << "voice_interpret_lang=" << cfg.voice_interpret_lang << "\n";
     return oss.str();
 }
 
@@ -290,6 +308,11 @@ std::string GetStagingShelfDirUtf8() {
     EnsureDirectoryExistsUtf8(dir);
     return dir;
 }
+std::string GetAiModelsDirUtf8() {
+    std::string dir = GetAppDataDirUtf8() + "\\models";
+    EnsureDirectoryExistsUtf8(dir);
+    return dir;
+}
 
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8) {
     if (path_utf8.empty()) return 0;
@@ -334,6 +357,12 @@ std::string GetBundledToolsExePathUtf8(void* hmodule) {
     const std::string dir = GetModuleDirUtf8(hmodule);
     if (dir.empty()) return {};
     return dir + "\\liana-tools.exe";
+}
+
+std::string GetBundledAiExePathUtf8(void* hmodule) {
+    const std::string dir = GetModuleDirUtf8(hmodule);
+    if (dir.empty()) return {};
+    return dir + "\\liana-ai.exe";
 }
 
 void NotifyLianaConfigChanged() {

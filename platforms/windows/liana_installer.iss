@@ -29,6 +29,7 @@ Source: "build\liana_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 
 Source: "build\liana-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\liana-pet.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\liana-tools.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\liana-ai.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\base.ifd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\base.lm"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "build\liana-peer.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -48,3 +49,4 @@ Filename: "{app}\liana-settings.exe"; Description: "打开松萝设置与词库�
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM liana-pet.exe"; Flags: runhidden; RunOnceId: "KillLianaPet"
 Filename: "taskkill.exe"; Parameters: "/F /IM liana-tools.exe"; Flags: runhidden; RunOnceId: "KillLianaTools"
+Filename: "taskkill.exe"; Parameters: "/F /IM liana-ai.exe"; Flags: runhidden; RunOnceId: "KillLianaAi"

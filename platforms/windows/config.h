@@ -45,6 +45,14 @@ struct LianaConfig {
 
     // 桌面效率工具（剪贴板历史默认关闭，遵循 macOS 隐私基线，用户显式开启才记录）
     bool clipboard_history_enabled = false;
+
+    // 本地 AI 增强（遵循 ADR-0004：仅本机 127.0.0.1 推理，用户显式下载模型）
+    bool ai_rerank_enabled = true;
+    std::string ai_server_url = "http://127.0.0.1:18731";
+    std::string ai_assist_model;
+    std::string ai_speech_model;
+    bool voice_code_mode = false;
+    std::string voice_interpret_lang = "off";  // off / en / ja
 };
 
 // 纯 C++ INI 解析与序列化（跨平台单测可用）
@@ -74,6 +82,7 @@ std::string GetPetStatePathUtf8();
 std::string GetWishlistPathUtf8();
 std::string GetClipboardHistoryPathUtf8();
 std::string GetStagingShelfDirUtf8();
+std::string GetAiModelsDirUtf8();
 bool EnsureDirectoryExistsUtf8(const std::string& dir_utf8);
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8);
 std::string GetModuleDirUtf8(void* hmodule);
@@ -81,6 +90,7 @@ std::string GetBundledBaseDictPathUtf8(void* hmodule);
 std::string GetBundledDictPacksDirUtf8(void* hmodule);
 std::string GetBundledPetExePathUtf8(void* hmodule);
 std::string GetBundledToolsExePathUtf8(void* hmodule);
+std::string GetBundledAiExePathUtf8(void* hmodule);
 void NotifyLianaConfigChanged();
 void NotifyLianaDictChanged();
 #endif

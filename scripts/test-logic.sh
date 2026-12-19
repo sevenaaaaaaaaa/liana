@@ -169,6 +169,22 @@ else
     else
       echo "✗ windows-productivity-core 断言失败"; sed 's/^/    /' "$OUT/windows-productivity-core.out" | head -12; FAILED=$((FAILED+1))
     fi
+
+    WIN_AI_BIN="$OUT/windows-ai-core"
+    clang++ -std=c++17 -Wall -Wextra -Werror \
+      -I"$ROOT/crates/ffi/include" -I"$ROOT/platforms/windows" \
+      platforms/windows/tests/ai_core_tests.cpp \
+      platforms/windows/ai_core.cpp \
+      platforms/windows/config.cpp \
+      "$ROOT/target/release/libliana_ffi.a" \
+      -lsqlite3 -o "$WIN_AI_BIN" 2>"$OUT/windows-ai-core.log"
+    if [[ ! -x "$WIN_AI_BIN" ]]; then
+      echo "✗ windows-ai-core 编译失败"; sed 's/^/    /' "$OUT/windows-ai-core.log" | head -20; FAILED=$((FAILED+1))
+    elif "$WIN_AI_BIN" >"$OUT/windows-ai-core.out" 2>&1; then
+      echo "✓ windows-ai-core"; head -1 "$OUT/windows-ai-core.out"; PASSED=$((PASSED+1))
+    else
+      echo "✗ windows-ai-core 断言失败"; sed 's/^/    /' "$OUT/windows-ai-core.out" | head -12; FAILED=$((FAILED+1))
+    fi
   else
     echo "⚠ 跳过 windows-ime-core（缺少 clang++）"
   fi
