@@ -18,6 +18,10 @@ liana-settings.exe (独立设置与词库管理中心，GUI + CLI)
 liana-pet.exe (独立桌面伴打桌宠进程)
   ├── pet_core.cpp / config.cpp   纯 C++17 桌宠大脑（统计/好感度情绪/伴打反应/自然语言改设置/ADR-0013 空闲降频）
   └── liana_pet.cpp               GDI+ 逐像素透明置顶矢量渲染（4 款形象 + 玻璃气泡 + 托盘 + 聊天改偏好窗）
+
+liana-tools.exe (桌面效率工具集，Ctrl+` 随时呼出)
+  ├── productivity_core.cpp       纯 C++17 剪贴板敏感过滤/暂存架 7 天清理/喂食术语提炼/SemVer 更新解析
+  └── liana_tools.cpp             9 宫格快捷面板 / 剪贴板历史 / 暂存架 / WinRT 离线 OCR 喂食 / 知你隐私账本 / 手动更新检查
 ```
 
 ## 已对齐能力（对标 macOS / iOS v0.43.0）
@@ -36,6 +40,7 @@ liana-pet.exe (独立桌面伴打桌宠进程)
 | 个性化学习与持久化（`%APPDATA%\Liana\`） | ✅ | 用户词频、按应用自动记忆中英文、`知你` 自进化、营养库与备份导入导出 |
 | 局域网 Mac 剪贴板拉取（`Ctrl+Alt+V`） | ✅ | 配合 `liana-peer.exe` 直接插入当前光标并写入剪贴板 |
 | 独立桌面伴打桌宠（`liana-pet.exe`） | ✅ | 4 款松萝矢量形象、目光追随、伴打反应、好感度情绪、系统托盘与自然语言聊天改设置（零内容泄露 IPC） |
+| 桌面效率工具集（`liana-tools.exe` + `Ctrl+``） | ✅ | 9 宫格功能面板、剪贴板历史（自动过滤密钥）、7 天暂存架、离线 OCR 喂食学习、知你隐私账本、手动检查更新与 Inno Setup 安装向导 |
 
 ## 常用快捷键
 

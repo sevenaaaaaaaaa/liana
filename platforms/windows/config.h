@@ -42,6 +42,9 @@ struct LianaConfig {
     int pet_size = 132;                   // 88..200 px
     int pet_x = -1;                       // -1 表示自动停靠工作区右下角
     int pet_y = -1;
+
+    // 桌面效率工具（剪贴板历史默认关闭，遵循 macOS 隐私基线，用户显式开启才记录）
+    bool clipboard_history_enabled = false;
 };
 
 // 纯 C++ INI 解析与序列化（跨平台单测可用）
@@ -69,12 +72,15 @@ std::string GetDictVersionStampPathUtf8();
 std::string GetPetStatsPathUtf8();
 std::string GetPetStatePathUtf8();
 std::string GetWishlistPathUtf8();
+std::string GetClipboardHistoryPathUtf8();
+std::string GetStagingShelfDirUtf8();
 bool EnsureDirectoryExistsUtf8(const std::string& dir_utf8);
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8);
 std::string GetModuleDirUtf8(void* hmodule);
 std::string GetBundledBaseDictPathUtf8(void* hmodule);
 std::string GetBundledDictPacksDirUtf8(void* hmodule);
 std::string GetBundledPetExePathUtf8(void* hmodule);
+std::string GetBundledToolsExePathUtf8(void* hmodule);
 void NotifyLianaConfigChanged();
 void NotifyLianaDictChanged();
 #endif

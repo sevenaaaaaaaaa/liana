@@ -211,6 +211,7 @@ jobs:
           Copy-Item platforms/windows/build/liana_tsf.dll $stage -ErrorAction Stop
           Copy-Item platforms/windows/build/liana-settings.exe $stage -ErrorAction Stop
           Copy-Item platforms/windows/build/liana-pet.exe $stage -ErrorAction Stop
+          Copy-Item platforms/windows/build/liana-tools.exe $stage -ErrorAction Stop
           Copy-Item platforms/windows/build/base.ifd $stage -ErrorAction Stop
           # 整句搭配模型：缺它整句 Top-1 从 64.2% 掉到 47.5%
           if (Test-Path platforms/windows/build/base.lm) {

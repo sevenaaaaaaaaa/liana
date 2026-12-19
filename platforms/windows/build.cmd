@@ -9,6 +9,7 @@ REM 产物（位于 platforms\windows\build\）：
 REM   - liana_tsf.dll        TSF 文本服务（含导出表、注册、内联预编辑、DPI 候选窗与语言栏）
 REM   - liana-settings.exe   设置与词库管理中心（GUI + CLI）
 REM   - liana-pet.exe        独立桌面伴打桌宠（透明置顶 + GDI+ 矢量渲染 + 托盘 + 自然语言对话窗）
+REM   - liana-tools.exe      桌面效率工具集（Ctrl+` 功能面板 / 剪贴板历史 / 暂存架 / 喂食学习 / 隐私账本 / 更新检查）
 REM   - base.ifd / base.lm   桌面词库 + 整句搭配模型
 REM   - DictPacks\*.tsv      6 个官方可选领域词包
 REM   - install.cmd / uninstall.cmd
@@ -21,6 +22,7 @@ if not exist "%HERE%build\DictPacks" mkdir "%HERE%build\DictPacks"
 if not exist "%HERE%build\obj_tsf" mkdir "%HERE%build\obj_tsf"
 if not exist "%HERE%build\obj_settings" mkdir "%HERE%build\obj_settings"
 if not exist "%HERE%build\obj_pet" mkdir "%HERE%build\obj_pet"
+if not exist "%HERE%build\obj_tools" mkdir "%HERE%build\obj_tools"
 if not exist "%HERE%build\obj_test" mkdir "%HERE%build\obj_test"
 
 echo ==^> 1/6 Rust 静态库（x86_64-pc-windows-msvc，staticlib）
@@ -97,7 +99,7 @@ cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib advapi32.lib ole32.lib %RUST_WIN_LIBS%
 if errorlevel 1 goto :fail
 
-echo ==^> 5/7 MSVC 编译桌面伴打桌宠 (liana-pet.exe)
+echo ==^> 5/8 MSVC 编译桌面伴打桌宠 (liana-pet.exe)
 cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     /I"%HERE%." ^
     "%HERE%liana_pet.cpp" ^
@@ -109,7 +111,20 @@ cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     user32.lib gdi32.lib gdiplus.lib shell32.lib advapi32.lib
 if errorlevel 1 goto :fail
 
-echo ==^> 6/7 编译并运行 Windows 核心逻辑 + 桌宠 + FFI 回归测试
+echo ==^> 6/8 MSVC 编译桌面效率工具集 (liana-tools.exe)
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
+    /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
+    "%HERE%liana_tools.cpp" ^
+    "%HERE%productivity_core.cpp" ^
+    "%HERE%pet_core.cpp" ^
+    "%HERE%config.cpp" ^
+    /Fo"%HERE%build\obj_tools\\" ^
+    /Fe"%HERE%build\liana-tools.exe" ^
+    /link /SUBSYSTEM:WINDOWS "%HERE%build\liana_ffi.lib" ^
+    user32.lib gdi32.lib gdiplus.lib comctl32.lib comdlg32.lib shell32.lib advapi32.lib winhttp.lib %RUST_WIN_LIBS%
+if errorlevel 1 goto :fail
+
+echo ==^> 7/8 编译并运行 Windows 核心逻辑 + 桌宠 + 效率 + FFI 回归测试
 cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
     "%HERE%tests\ime_core_tests.cpp" ^
@@ -135,7 +150,19 @@ if errorlevel 1 goto :fail
 "%HERE%build\pet_core_tests.exe"
 if errorlevel 1 goto :fail
 
-echo ==^> 7/7 复制安装脚本与说明文档
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
+    /I"%HERE%." ^
+    "%HERE%tests\productivity_core_tests.cpp" ^
+    "%HERE%productivity_core.cpp" ^
+    "%HERE%config.cpp" ^
+    /Fo"%HERE%build\obj_test\\" ^
+    /Fe"%HERE%build\productivity_core_tests.exe" ^
+    /link shell32.lib advapi32.lib user32.lib
+if errorlevel 1 goto :fail
+"%HERE%build\productivity_core_tests.exe"
+if errorlevel 1 goto :fail
+
+echo ==^> 8/8 复制安装脚本与说明文档
 copy /y "%HERE%install.cmd" "%HERE%build\install.cmd" >nul
 copy /y "%HERE%uninstall.cmd" "%HERE%build\uninstall.cmd" >nul
 copy /y "%HERE%README.md" "%HERE%build\README.md" >nul
@@ -145,6 +172,7 @@ echo 完成！可安装产物已生成在：%HERE%build\
 echo   · liana_tsf.dll       (TSF 文本服务)
 echo   · liana-settings.exe  (设置与词库管理中心)
 echo   · liana-pet.exe       (独立桌面伴打桌宠)
+echo   · liana-tools.exe     (桌面效率工具集：功能面板/剪贴板/暂存架/喂食/隐私/更新)
 echo   · base.ifd / base.lm  (词典与搭配模型)
 echo   · DictPacks\*.tsv     (6 个官方可选领域词包)
 echo   · install.cmd         (右键管理员运行或双击自动提权安装)

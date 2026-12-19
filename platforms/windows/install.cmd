@@ -18,7 +18,7 @@ echo ==> 1/4 复制程序与词库到 "%DST%"
 if not exist "%DST%" mkdir "%DST%"
 if not exist "%DST%\DictPacks" mkdir "%DST%\DictPacks"
 
-for %%F in (liana_tsf.dll liana-settings.exe liana-pet.exe base.ifd base.lm uninstall.cmd README.md) do (
+for %%F in (liana_tsf.dll liana-settings.exe liana-pet.exe liana-tools.exe base.ifd base.lm uninstall.cmd README.md) do (
     if exist "%SRC%%%F" (
         copy /y "%SRC%%%F" "%DST%\%%F" >nul
         if errorlevel 1 (

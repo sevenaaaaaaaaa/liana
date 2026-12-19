@@ -154,6 +154,21 @@ else
     else
       echo "✗ windows-pet-core 断言失败"; sed 's/^/    /' "$OUT/windows-pet-core.out" | head -12; FAILED=$((FAILED+1))
     fi
+
+    WIN_PROD_BIN="$OUT/windows-productivity-core"
+    clang++ -std=c++17 -Wall -Wextra -Werror \
+      -I"$ROOT/platforms/windows" \
+      platforms/windows/tests/productivity_core_tests.cpp \
+      platforms/windows/productivity_core.cpp \
+      platforms/windows/config.cpp \
+      -o "$WIN_PROD_BIN" 2>"$OUT/windows-productivity-core.log"
+    if [[ ! -x "$WIN_PROD_BIN" ]]; then
+      echo "✗ windows-productivity-core 编译失败"; sed 's/^/    /' "$OUT/windows-productivity-core.log" | head -20; FAILED=$((FAILED+1))
+    elif "$WIN_PROD_BIN" >"$OUT/windows-productivity-core.out" 2>&1; then
+      echo "✓ windows-productivity-core"; head -1 "$OUT/windows-productivity-core.out"; PASSED=$((PASSED+1))
+    else
+      echo "✗ windows-productivity-core 断言失败"; sed 's/^/    /' "$OUT/windows-productivity-core.out" | head -12; FAILED=$((FAILED+1))
+    fi
   else
     echo "⚠ 跳过 windows-ime-core（缺少 clang++）"
   fi

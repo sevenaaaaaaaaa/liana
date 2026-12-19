@@ -33,6 +33,9 @@ const GUID GUID_LianaLangBarItemButton =
 const GUID GUID_LianaPreservedKeyPeerPull =
     {0x6e44d9c1, 0x5f8a, 0x4b2c, {0x8c, 0x12, 0x90, 0xa1, 0xb2, 0xc3, 0xd4, 0x04}};
 
+const GUID GUID_LianaPreservedKeyQuickPanel =
+    {0x6e44d9c1, 0x5f8a, 0x4b2c, {0x8c, 0x12, 0x90, 0xa1, 0xb2, 0xc3, 0xd4, 0x05}};
+
 // 标准微软 TSF COM/Category/Property GUID（固定不变，避免跨 SDK 版本的 LNK2001/LNK2005）
 const GUID GUID_LianaClsidInputProcessorProfiles =
     {0x33c53a50, 0xf456, 0x4884, {0xb0, 0x49, 0x85, 0xfd, 0x64, 0x3e, 0xcf, 0xed}};
@@ -78,6 +81,7 @@ constexpr UINT kMenuToggleMultiEn = 1004;
 constexpr UINT kMenuOpenSettings = 1005;
 constexpr UINT kMenuOpenPet = 1006;
 constexpr UINT kMenuOpenPetChat = 1007;
+constexpr UINT kMenuOpenQuickPanel = 1008;
 constexpr UINT kMenuModeBase = 2000;
 
 void PostPetEvent(liana::PetIpcEventType type, uint16_t arg1 = 0, uint32_t arg2 = 0) {
@@ -415,6 +419,7 @@ public:
         const wchar_t* kMulti = L"\x591A\x8BED\x8A00\x82F1\x6587\x5019\x9009 (lll)"; // 多语言英文候选
         const wchar_t* kPetShow = L"\x5524\x51FA\x677E\x841D\x684C\x5BA0";            // 唤出松萝桌宠
         const wchar_t* kPetChat = L"\x548C\x684C\x5BA0\x804A\x5929 (\x6539\x8BBE\x7F6E)..."; // 和桌宠聊天 (改设置)...
+        const wchar_t* kQuick = L"\x5FEB\x6377\x529F\x80FD\x9762\x677F (Ctrl+`)";      // 快捷功能面板 (Ctrl+`)
         const wchar_t* kSettings = L"\x6253\x5F00\x677E\x841D\x8BBE\x7F6E\x4E0E\x8BCD\x5E93\x7BA1\x7406..."; // 打开松萝设置与词库管理...
 
         pMenu->AddMenuItem(kMenuToggleTrad, cfg.traditional ? TF_LBMENUF_CHECKED : 0,
@@ -424,6 +429,8 @@ public:
         pMenu->AddMenuItem(kMenuToggleMultiEn, cfg.target_language == "en" ? TF_LBMENUF_CHECKED : 0,
                            nullptr, nullptr, kMulti, static_cast<ULONG>(wcslen(kMulti)), nullptr);
         pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
+        pMenu->AddMenuItem(kMenuOpenQuickPanel, 0, nullptr, nullptr, kQuick,
+                           static_cast<ULONG>(wcslen(kQuick)), nullptr);
         pMenu->AddMenuItem(kMenuOpenPet, 0, nullptr, nullptr, kPetShow,
                            static_cast<ULONG>(wcslen(kPetShow)), nullptr);
         pMenu->AddMenuItem(kMenuOpenPetChat, 0, nullptr, nullptr, kPetChat,
@@ -444,6 +451,7 @@ public:
             case kMenuToggleTrad: owner_->ToggleTraditionalFromUi(); break;
             case kMenuTogglePunct: owner_->TogglePunctuationFromUi(); break;
             case kMenuToggleMultiEn: owner_->ToggleTargetEnglishFromUi(); break;
+            case kMenuOpenQuickPanel: owner_->OpenToolsApp(L"--quick"); break;
             case kMenuOpenPet: owner_->OpenPetApp(false); break;
             case kMenuOpenPetChat: owner_->OpenPetApp(true); break;
             case kMenuOpenSettings: owner_->OpenSettingsApp(); break;
@@ -510,6 +518,8 @@ private:
         AppendMenuW(menu, MF_STRING | (cfg.target_language == "en" ? MF_CHECKED : 0),
                     kMenuToggleMultiEn, L"\x591A\x8BED\x8A00\x82F1\x6587\x5019\x9009 (lll)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kMenuOpenQuickPanel,
+                    L"\x5FEB\x6377\x529F\x80FD\x9762\x677F (Ctrl+`)");
         AppendMenuW(menu, MF_STRING, kMenuOpenPet,
                     L"\x5524\x51FA\x677E\x841D\x684C\x5BA0");
         AppendMenuW(menu, MF_STRING, kMenuOpenPetChat,
@@ -733,6 +743,12 @@ bool CTextService::InitPreservedKeys() {
     pk.uModifiers = TF_MOD_CONTROL | TF_MOD_ALT;
     const wchar_t desc[] = L"Liana Mac Clipboard Pull";
     ks->PreserveKey(client_id_, GUID_LianaPreservedKeyPeerPull, &pk, desc, static_cast<ULONG>(wcslen(desc)));
+
+    TF_PRESERVEDKEY qp{};
+    qp.uVKey = VK_OEM_3;
+    qp.uModifiers = TF_MOD_CONTROL;
+    const wchar_t qdesc[] = L"Liana Quick Panel";
+    ks->PreserveKey(client_id_, GUID_LianaPreservedKeyQuickPanel, &qp, qdesc, static_cast<ULONG>(wcslen(qdesc)));
     ks->Release();
     return true;
 }
@@ -745,6 +761,11 @@ void CTextService::UninitPreservedKeys() {
         pk.uVKey = 'V';
         pk.uModifiers = TF_MOD_CONTROL | TF_MOD_ALT;
         ks->UnpreserveKey(GUID_LianaPreservedKeyPeerPull, &pk);
+
+        TF_PRESERVEDKEY qp{};
+        qp.uVKey = VK_OEM_3;
+        qp.uModifiers = TF_MOD_CONTROL;
+        ks->UnpreserveKey(GUID_LianaPreservedKeyQuickPanel, &qp);
         ks->Release();
     }
 }
@@ -988,6 +1009,11 @@ void CTextService::OpenPetApp(bool open_chat) {
                   open_chat ? L"--chat" : nullptr, nullptr, SW_SHOWNOACTIVATE);
 }
 
+void CTextService::OpenToolsApp(const wchar_t* arg) {
+    const std::wstring exe = FindSiblingExe(L"liana-tools.exe");
+    ShellExecuteW(nullptr, L"open", exe.c_str(), arg, nullptr, SW_SHOWNORMAL);
+}
+
 void CTextService::EnsurePetRunningIfEnabled() {
     if (!core_.Config().pet_enabled) return;
     if (FindWindowW(L"LianaPetWindowClass", nullptr) != nullptr) return;
@@ -1083,6 +1109,11 @@ STDMETHODIMP CTextService::OnKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lParam
 STDMETHODIMP CTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* pfEaten) {
     if (!pfEaten) return E_INVALIDARG;
     *pfEaten = FALSE;
+    if (IsEqualGUID(rguid, GUID_LianaPreservedKeyQuickPanel)) {
+        OpenToolsApp(L"--quick");
+        *pfEaten = TRUE;
+        return S_OK;
+    }
     if (IsEqualGUID(rguid, GUID_LianaPreservedKeyPeerPull)) {
         const std::string text = RunPeerPull();
         if (!text.empty()) {

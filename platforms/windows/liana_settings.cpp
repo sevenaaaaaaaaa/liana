@@ -244,6 +244,10 @@ constexpr int kIdOpenDictDirBtn = 424;
 constexpr int kIdExportBackupBtn = 501;
 constexpr int kIdImportBackupBtn = 502;
 constexpr int kIdStatusText = 503;
+constexpr int kIdOpenFeedBtn = 504;
+constexpr int kIdOpenPrivacyBtn = 505;
+constexpr int kIdOpenClipboardBtn = 506;
+constexpr int kIdCheckUpdateBtn = 507;
 
 struct SettingsAppState {
     HINSTANCE hinst = nullptr;
@@ -301,6 +305,14 @@ void RefreshPetTabStatsUi() {
                   "今日伴打：%d 字 / %d 键（少敲 %d 键）  |  亲密度：%s %s",
                   d.chars, d.keys, d.saved, emo.LevelLabel().c_str(), emo.HeartsUtf8().c_str());
     SetDlgItemTextW(g_app.hwnd, kIdPetStatsLabel, Utf8ToW(buf).c_str());
+}
+
+void LaunchToolsExe(const wchar_t* arg) {
+    const std::string exe = GetBundledToolsExePathUtf8(g_app.hinst);
+    if (!exe.empty()) {
+        ShellExecuteW(g_app.hwnd, L"open", Utf8ToW(exe).c_str(), arg,
+                      Utf8ToW(GetModuleDirUtf8(g_app.hinst)).c_str(), SW_SHOWNORMAL);
+    }
 }
 
 void LaunchPetExe(bool open_chat) {
@@ -687,8 +699,13 @@ void BuildControls() {
     AddCtrl(3, L"BUTTON", L"\x6253\x5F00\x8BCD\x5E93\x76EE\x5F55", BS_PUSHBUTTON, 370, 378, 120, 30, kIdOpenDictDirBtn);
 
     // ---- Tab 4: 备份与系统 ----
-    AddCtrl(4, L"BUTTON", L"\x5BFC\x51FA\x7528\x6237\x8BCD\x9891\x5907\x4EFD...", BS_PUSHBUTTON, 32, 60, 190, 32, kIdExportBackupBtn);
-    AddCtrl(4, L"BUTTON", L"\x5BFC\x5165\x5E76\x5408\x5E76\x5907\x4EFD...", BS_PUSHBUTTON, 236, 60, 190, 32, kIdImportBackupBtn);
+    AddCtrl(4, L"BUTTON", L"\x5BFC\x51FA\x7528\x6237\x8BCD\x9891\x5907\x4EFD...", BS_PUSHBUTTON, 32, 54, 156, 30, kIdExportBackupBtn);
+    AddCtrl(4, L"BUTTON", L"\x5BFC\x5165\x5E76\x5408\x5E76\x5907\x4EFD...", BS_PUSHBUTTON, 198, 54, 156, 30, kIdImportBackupBtn);
+    AddCtrl(4, L"BUTTON", Utf8ToW("检查新版本...").c_str(), BS_PUSHBUTTON, 364, 54, 164, 30, kIdCheckUpdateBtn);
+
+    AddCtrl(4, L"BUTTON", Utf8ToW("剪贴板历史").c_str(), BS_PUSHBUTTON, 32, 92, 156, 28, kIdOpenClipboardBtn);
+    AddCtrl(4, L"BUTTON", Utf8ToW("喂食学习 (OCR/术语)").c_str(), BS_PUSHBUTTON, 198, 92, 156, 28, kIdOpenFeedBtn);
+    AddCtrl(4, L"BUTTON", Utf8ToW("知你隐私账本").c_str(), BS_PUSHBUTTON, 364, 92, 164, 28, kIdOpenPrivacyBtn);
 
     std::string info = "\xE6\x9D\xBE\xE8\x90\x9D\xE8\xBE\x93\xE5\x85\xA5\xE6\xB3\x95 (Liana) Windows\r\n";
     info += "\xE5\x86\x85\xE6\xA0\xB8\xE7\x89\x88\xE6\x9C\xAC\xEF\xBC\x9A";
@@ -706,7 +723,7 @@ void BuildControls() {
             "  \xE2\x80\xA2 Ctrl+Alt+V\xEF\xBC\x9A\xE6\x8B\x89\xE5\x8F\x96\xE5\xB1\x80\xE5\x9F\x9F\xE7\xBD\x91 Mac \xE5\x89\xAA\xE8\xB4\xB4\xE6\x9D\xBF\xE5\xB9\xB6\xE7\x9B\xB4\xE6\x8E\xA5\xE4\xB8\x8A\xE5\xB1\x8F\r\n"
             "  \xE2\x80\xA2 \xE9\x9A\x90\xE7\xA7\x81\xE6\x89\xBF\xE8\xAF\xBA\xEF\xBC\x9A\xE5\x85\xA8\xE6\x9C\xAC\xE5\x9C\xB0\xE7\xA6\xBB\xE7\xBA\xBF\xE6\x9E\xB6\xE6\x9E\x84\xEF\xBC\x8C\xE6\x97\xA0\xE4\xBA\x91\xE7\xAB\xAF\xE4\xB8\x8A\xE6\x8A\xA5";
     AddCtrl(4, L"EDIT", Utf8ToW(info).c_str(), ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER,
-            32, 108, 496, 290, kIdStatusText);
+            32, 130, 496, 272, kIdStatusText);
 
     // 底部公共按钮
     HWND save_btn = CreateWindowExW(0, L"BUTTON", L"\x4FDD\x5B58\x5E76\x7ACB\x5373\x751F\x6548",
@@ -806,6 +823,22 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == kIdImportBackupBtn) {
                 HandleImportBackupDialog();
+                return 0;
+            }
+            if (id == kIdOpenClipboardBtn) {
+                LaunchToolsExe(L"--clipboard");
+                return 0;
+            }
+            if (id == kIdOpenFeedBtn) {
+                LaunchToolsExe(L"--feed");
+                return 0;
+            }
+            if (id == kIdOpenPrivacyBtn) {
+                LaunchToolsExe(L"--privacy");
+                return 0;
+            }
+            if (id == kIdCheckUpdateBtn) {
+                LaunchToolsExe(L"--update");
                 return 0;
             }
             return 0;

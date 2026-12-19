@@ -14,6 +14,7 @@ set "DST=%ProgramFiles%\Liana"
 
 echo ==^> 1/3 退出桌宠并反注册 TSF 文本服务
 taskkill /F /IM liana-pet.exe >nul 2>&1
+taskkill /F /IM liana-tools.exe >nul 2>&1
 if exist "%DST%\liana_tsf.dll" (
     regsvr32 /u /s "%DST%\liana_tsf.dll"
 )

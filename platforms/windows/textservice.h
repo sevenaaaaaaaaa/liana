@@ -66,6 +66,7 @@ public:
     void ToggleTargetEnglishFromUi();
     void OpenSettingsApp();
     void OpenPetApp(bool open_chat = false);
+    void OpenToolsApp(const wchar_t* arg = L"--quick");
 
 private:
     bool InitKeyEventSink();

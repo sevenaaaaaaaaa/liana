@@ -129,6 +129,7 @@ LianaConfig ParseConfigIni(const std::string& content) {
         else if (key == "pet_size") cfg.pet_size = ParseInt(val, cfg.pet_size);
         else if (key == "pet_x") cfg.pet_x = ParseInt(val, cfg.pet_x);
         else if (key == "pet_y") cfg.pet_y = ParseInt(val, cfg.pet_y);
+        else if (key == "clipboard_history_enabled") cfg.clipboard_history_enabled = ParseBool(val, cfg.clipboard_history_enabled);
     }
     ClampConfig(cfg);
     return cfg;
@@ -166,6 +167,7 @@ std::string SerializeConfigIni(const LianaConfig& in_cfg) {
     oss << "pet_size=" << cfg.pet_size << "\n";
     oss << "pet_x=" << cfg.pet_x << "\n";
     oss << "pet_y=" << cfg.pet_y << "\n";
+    oss << "clipboard_history_enabled=" << (cfg.clipboard_history_enabled ? "1" : "0") << "\n";
     return oss.str();
 }
 
@@ -282,6 +284,12 @@ std::string GetDictVersionStampPathUtf8() { return GetAppDataDirUtf8() + "\\.dic
 std::string GetPetStatsPathUtf8() { return GetAppDataDirUtf8() + "\\pet_stats.ini"; }
 std::string GetPetStatePathUtf8() { return GetAppDataDirUtf8() + "\\pet_state.ini"; }
 std::string GetWishlistPathUtf8() { return GetAppDataDirUtf8() + "\\wishlist.txt"; }
+std::string GetClipboardHistoryPathUtf8() { return GetAppDataDirUtf8() + "\\clipboard_history.tsv"; }
+std::string GetStagingShelfDirUtf8() {
+    std::string dir = GetAppDataDirUtf8() + "\\shelf";
+    EnsureDirectoryExistsUtf8(dir);
+    return dir;
+}
 
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8) {
     if (path_utf8.empty()) return 0;
@@ -320,6 +328,12 @@ std::string GetBundledPetExePathUtf8(void* hmodule) {
     const std::string dir = GetModuleDirUtf8(hmodule);
     if (dir.empty()) return {};
     return dir + "\\liana-pet.exe";
+}
+
+std::string GetBundledToolsExePathUtf8(void* hmodule) {
+    const std::string dir = GetModuleDirUtf8(hmodule);
+    if (dir.empty()) return {};
+    return dir + "\\liana-tools.exe";
 }
 
 void NotifyLianaConfigChanged() {
