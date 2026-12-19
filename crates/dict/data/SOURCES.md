@@ -59,6 +59,10 @@ cargo run --release -p liana-pinyin --example dump -- /tmp/base-large.ifd
 
 `packs/default/*.tsv` 在构建 `base.ifd` 时自动合并进基础词库（`xtask dict build` 读取输入文件同目录的
 `packs/default`，同词同音取较大词频——词包只补词、抬词频，不压低已有词；`--no-packs` 可关闭）。
+
+`packs/default/common-gaps.tsv`（2026-12-19）：主词库自 fb6e93f 起漏收了一批常用词（泰国、北部、高校、处理器、嫉妒、复合、尽可能、平方米…）。
+取 wordfreq 中文 zipf≥3.2、2~4 字、主词库与词包均未收录者，人工剔除音译碎片、繁体/台湾用字、粗口与分词残片，共 449 条；
+词频 10^(zipf-0.6)，同音首选词频 ≥150 时封顶为首选的 0.8 倍，避免新闻语料偏置抢走口语首选（搞笑/中奖/等会不变）。
 `packs/optional/*.tsv`（人名、诗词、法律、医学、动物）默认不合并进桌面基础词库，留给用户按需开启；
 iOS full 档会把它们一并合入 `mobile.sqlite`。`packs/mobile/extras.tsv` 只进 iOS full SQLite
 （B站、RAG、LLM、B超、K线、A股、U盘 等混合拉丁/缩写词）：Rust 词典只接受纯拼音音节，

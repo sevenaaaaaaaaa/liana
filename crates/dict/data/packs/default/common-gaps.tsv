@@ -1,0 +1,455 @@
+# 松萝官方词包 · common-gaps（本项目维护，AGPL-3.0-only）
+# 主词库 base-large.tsv 漏收的常用词（泰国/北部/处理器/嫉妒/复合/尽可能 等）：
+# 取 wordfreq 中文 zipf≥3.2、2~4 字、主词库与词包均未收录者，人工剔除音译碎片、繁体/台湾用字、
+# 粗口与分词残片。词频 = 10^(zipf-0.6)（与 base-large.tsv 同尺度）；同音首选词频 ≥150 时
+# 封顶为首选的 0.8 倍——新闻语料偏置不得抢走聊天常用词的首位（高校≠搞笑、中将≠中奖）。
+# 格式：词<TAB>拼音（空格分隔）<TAB>词频
+其它	qi ta	28840
+亿美元	yi mei yuan	14454
+作出	zuo chu	13740
+党委	dang wei	6026
+纺织	fang zhi	5754
+左派	zuo pai	4677
+尽可能	jin ke neng	4365
+平方米	ping fang mi	4074
+北部	bei bu	3596
+特朗普	te lang pu	3388
+水面	shui mian	3388
+极了	ji le	3388
+处理器	chu li qi	2884
+复合	fu he	2818
+号线	hao xian	2754
+嫉妒	ji du	2692
+同年	tong nian	2528
+示威者	shi wei zhe	2512
+完备	wan bei	2512
+吸血鬼	xi xue gui	2512
+卫生部	wei sheng bu	2512
+九龙	jiu long	2512
+安卓	an zhuo	2399
+各省	ge sheng	2316
+取决	qu jue	2291
+徒刑	tu xing	2239
+缺失	que shi	2138
+泰国	tai guo	2007
+汉中	han zhong	1995
+目前为止	mu qian wei zhi	1950
+下辖	xia xia	1905
+素养	su yang	1820
+保育	bao yu	1820
+万人次	wan ren ci	1820
+本市	ben shi	1778
+东盟	dong meng	1778
+季后赛	ji hou sai	1738
+河口	he kou	1698
+汉口	han kou	1660
+大阪	da ban	1660
+钢材	gang cai	1622
+福岛	fu dao	1622
+部族	bu zu	1549
+技艺	ji yi	1514
+体型	ti xing	1514
+行车	xing che	1479
+欧冠	ou guan	1445
+高校	gao xiao	1438
+高效	gao xiao	1438
+夺回	duo hui	1413
+不法	bu fa	1413
+评为	ping wei	1377
+华沙	hua sha	1349
+加纳	jia na	1349
+叫做	jiao zuo	1318
+漳州	zhang zhou	1318
+市府	shi fu	1318
+丝绸	si chou	1318
+一个多	yi ge duo	1318
+原意	yuan yi	1288
+民主派	min zhu pai	1259
+政界	zheng jie	1230
+巴林	ba lin	1202
+马航	ma hang	1175
+女主播	nv zhu bo	1175
+或称	huo cheng	1148
+防务	fang wu	1122
+里昂	li ang	1096
+摄氏	she shi	1096
+里斯本	li si ben	1072
+槟城	bin cheng	1072
+天府	tian fu	1072
+外传	wai zhuan	1072
+中将	zhong jiang	1050
+玩乐	wan le	1047
+涵义	han yi	1047
+下议院	xia yi yuan	1047
+超强	chao qiang	1023
+法式	fa shi	1023
+亿年	yi nian	1023
+一个多月	yi ge duo yue	1023
+行省	xing sheng	1000
+真人秀	zhen ren xiu	1000
+牛津	niu jin	1000
+区委	qu wei	1000
+给付	ji fu	977
+报业	bao ye	977
+阴谋论	yin mou lun	955
+种族灭绝	zhong zu mie jue	955
+机翼	ji yi	955
+克里米亚	ke li mi ya	955
+期满	qi man	933
+应力	ying li	933
+刚性	gang xing	933
+不丹	bu dan	933
+品位	pin wei	912
+之争	zhi zheng	912
+识字率	shi zi lv	891
+之上	zhi shang	866
+至上	zhi shang	866
+投票率	tou piao lv	851
+公营	gong ying	851
+长长的	chang chang de	832
+辽东	liao dong	832
+赛果	sai guo	832
+贝宁	bei ning	832
+草拟	cao ni	832
+并举	bing ju	832
+县域	xian yu	832
+乔布斯	qiao bu si	832
+之称	zhi cheng	832
+莱茵	lai yin	813
+清宫	qing gong	813
+募款	mu kuan	813
+万亿元	wan yi yuan	813
+预定	yu ding	799
+结为	jie wei	794
+改编自	gai bian zi	794
+基隆	ji long	794
+匹兹堡	pi zi bao	794
+人民党	ren min dang	794
+潮州	chao zhou	776
+枪击案	qiang ji an	776
+冲绳	chong sheng	776
+鞑靼	da da	759
+游乐	you le	759
+缘故	yuan gu	744
+遮蔽	zhe bi	741
+战记	zhan ji	741
+工人党	gong ren dang	741
+南沙	nan sha	741
+湖区	hu qu	724
+纳粹德国	na cui de guo	724
+科隆	ke long	724
+服务生	fu wu sheng	724
+德育	de yu	724
+平权	ping quan	724
+常规赛	chang gui sai	724
+国名	guo ming	724
+东德	dong de	724
+清净	qing jing	708
+沙河	sha he	708
+新诗	xin shi	708
+产业园	chan ye yuan	708
+下乡	xia xiang	708
+优胜	you sheng	695
+音像	yin xiang	692
+邢台	xing tai	692
+短短的	duan duan de	692
+民粹	min cui	692
+宝可梦	bao ke meng	692
+复旦	fu dan	692
+原点	yuan dian	692
+五月天	wu yue tian	692
+画报	hua bao	676
+申花	shen hua	676
+搞砸	gao za	676
+罹难	li nan	661
+机师	ji shi	661
+抗议者	kang yi zhe	661
+多一些	duo yi xie	661
+合称	he cheng	661
+创汇	chuang hui	661
+通史	tong shi	646
+片区	pian qu	646
+利马	li ma	646
+决不会	jue bu hui	646
+信阳	xin yang	646
+附和	fu he	631
+波斯尼亚	bo si ni ya	631
+江宁	jiang ning	631
+意欲	yi yu	631
+悄悄地	qiao qiao di	631
+影城	ying cheng	631
+二审	er shen	631
+中专	zhong zhuan	631
+捷克	jie ke	621
+赢利	ying li	617
+茂名	mao ming	617
+考古学	kao gu xue	617
+独立国家	du li guo jia	617
+济州	ji zhou	617
+党魁	dang kui	617
+不懈	bu xie	612
+答辩	da bian	603
+泥巴	ni ba	603
+江户	jiang hu	603
+察看	cha kan	603
+字号	zi hao	603
+天主教会	tian zhu jiao hui	603
+别国	bie guo	603
+飞弹	fei dan	600
+里海	li hai	589
+西贡	xi gong	589
+虚空	xu kong	589
+湛江	zhan jiang	589
+摄制	she zhi	589
+客体	ke ti	589
+贸易战	mao yi zhan	575
+联接	lian jie	575
+而定	er ding	575
+编入	bian ru	575
+武官	wu guan	575
+枪炮	qiang pao	575
+乍得	zha de	575
+团员	tuan yuan	572
+波兰人	bo lan ren	562
+榆林	yu lin	562
+极乐	ji le	562
+改选	gai xuan	562
+宜兴	yi xing	562
+天水	tian shui	562
+墨西哥人	mo xi ge ren	562
+县志	xian zhi	562
+住民	zhu min	562
+企事业	qi shi ye	562
+预算案	yu suan an	550
+难民营	nan min ying	550
+网络平台	wang luo ping tai	550
+粘土	nian tu	550
+时装周	shi zhuang zhou	550
+新北市	xin bei shi	550
+成行	cheng xing	550
+火影忍者	huo ying ren zhe	537
+经济部	jing ji bu	537
+液态	ye tai	527
+韩战	han zhan	525
+诸岛	zhu dao	525
+计票	ji piao	525
+筹组	chou zu	525
+称道	cheng dao	525
+常熟	chang shu	525
+崩坏	beng huai	525
+加州大学	jia zhou da xue	525
+联队	lian dui	520
+豪雨	hao yu	513
+金价	jin jia	513
+本州	ben zhou	513
+旧有	jiu you	513
+宵禁	xiao jin	513
+古时	gu shi	513
+催泪弹	cui lei dan	513
+体例	ti li	513
+中华文化	zhong hua wen hua	513
+量身	liang shen	501
+鄂州	e zhou	501
+这群人	zhe qun ren	501
+核废料	he fei liao	501
+振荡	zhen dang	501
+延边	yan bian	501
+宝山	bao shan	501
+婆罗洲	po luo zhou	501
+王公	wang gong	497
+龙泉	long quan	490
+高高的	gao gao de	490
+透顶	tou ding	490
+绿党	lv dang	490
+火炉	huo lu	490
+湾区	wan qu	490
+数十名	shu shi ming	490
+拉丁字母	la ding zi mu	490
+富农	fu nong	490
+十余	shi yu	490
+停摆	ting bai	490
+企业主	qi ye zhu	490
+从何而来	cong he er lai	490
+鲶鱼	nian yu	479
+燃煤	ran mei	479
+波恩	bo en	479
+干道	gan dao	479
+受难者	shou nan zhe	479
+受够	shou gou	479
+剧场版	ju chang ban	479
+上议院	shang yi yuan	479
+都灵	du ling	468
+请愿书	qing yuan shu	468
+营商	ying shang	468
+自贸区	zi mao qu	468
+署长	shu zhang	468
+焦作	jiao zuo	468
+混血儿	hun xue er	468
+日裔	ri yi	468
+库尔德	ku er de	468
+巨蛋	ju dan	468
+安道尔	an dao er	468
+停火协议	ting huo xie yi	468
+新村	xin cun	464
+旗号	qi hao	461
+日军	ri jun	460
+超模	chao mo	457
+维生	wei sheng	457
+维京	wei jing	457
+白俄	bai e	457
+男神	nan shen	457
+澳洲人	ao zhou ren	457
+提法	ti fa	457
+开平	kai ping	457
+太保	tai bao	457
+吉普赛人	ji pu sai ren	457
+十余年	shi yu nian	457
+剧情片	ju qing pian	457
+减重	jian zhong	457
+集镇	ji zhen	450
+鲑鱼	gui yu	447
+阜阳	fu yang	447
+选情	xuan qing	447
+言词	yan ci	447
+菏泽	he ze	447
+第二步	di er bu	447
+硫磺	liu huang	447
+百岁	bai sui	447
+照护	zhao hu	447
+民粹主义	min cui zhu yi	447
+柔佛	rou fu	447
+寥寥	liao liao	447
+亟需	ji xu	447
+之谜	zhi mi	447
+外商	wai shang	440
+非典	fei dian	437
+清河	qing he	437
+污名	wu ming	437
+江门	jiang men	437
+惹恼	re nao	437
+德性	de xing	437
+市议员	shi yi yuan	437
+工作坊	gong zuo fang	437
+大英帝国	da ying di guo	437
+叛国罪	pan guo zui	437
+保险套	bao xian tao	437
+作主	zuo zhu	437
+龙岩	long yan	427
+西沙	xi sha	427
+衡水	heng shui	427
+获邀	huo yao	427
+歌舞伎	ge wu ji	427
+枪弹	qiang dan	427
+枪伤	qiang shang	427
+新教徒	xin jiao tu	427
+担纲	dan gang	427
+折衷	zhe zhong	427
+战胜国	zhan sheng guo	427
+德甲	de jia	427
+建言	jian yan	427
+寻获	xun huo	427
+复员	fu yuan	427
+嘉定	jia ding	427
+卫生部长	wei sheng bu zhang	427
+决不能	jue bu neng	427
+内华达	nei hua da	427
+首秀	shou xiu	417
+现钞	xian chao	417
+玉兰	yu lan	417
+浓浓的	nong nong de	417
+无政府	wu zheng fu	417
+旅顺	lv shun	417
+救活	jiu huo	417
+承继	cheng ji	417
+微分	wei fen	417
+市议会	shi yi hui	417
+女权运动	nv quan yun dong	417
+出柜	chu gui	417
+准决赛	zhun jue sai	417
+一小撮	yi xiao cuo	417
+韩式	han shi	407
+蕴涵	yun han	407
+科系	ke xi	407
+港铁	gang tie	407
+战狼	zhan lang	407
+多哥	duo ge	407
+塔台	ta tai	407
+国家机密	guo jia ji mi	407
+国号	guo hao	407
+呈报	cheng bao	407
+县境	xian jing	407
+即使如此	ji shi ru ci	407
+制片厂	zhi pian chang	407
+击出	ji chu	407
+之势	zhi shi	407
+临安	lin an	407
+所示	suo shi	401
+领受	ling shou	398
+银座	yin zuo	398
+违犯	wei fan	398
+译员	yi yuan	398
+熊本	xiong ben	398
+游民	you min	398
+得益	de yi	398
+平阳	ping yang	398
+密西西比	mi xi xi bi	398
+卡梅伦	ka mei lun	398
+占领区	zhan ling qu	398
+协约国	xie yue guo	398
+党部	dang bu	398
+假消息	jia xiao xi	398
+仰光	yang guang	398
+不尽然	bu jin ran	398
+非裔	fei yi	384
+鲜血	xian xue	377
+通宵	tong xiao	377
+谷地	gu di	369
+青色	qing se	366
+背鳍	bei qi	366
+返国	fan guo	352
+题为	ti wei	347
+为主	wei zhu	344
+松江	song jiang	344
+水星	shui xing	343
+曼城	man cheng	321
+鲜卑	xian bei	320
+自居	zi ju	319
+所著	suo zhu	319
+荷马	he ma	316
+汉阳	han yang	315
+停泊	ting bo	313
+诬蔑	wu mie	312
+卓著	zhuo zhu	293
+休斯顿	xiu si dun	287
+巡抚	xun fu	284
+客商	ke shang	277
+恩施	en shi	276
+记忆力	ji yi li	273
+千叶	qian ye	270
+保级	bao ji	264
+并重	bing zhong	244
+兵种	bing zhong	244
+玛雅	ma ya	241
+蒙受	meng shou	240
+十四	shi si	229
+算术	suan shu	229
+韩流	han liu	229
+影音	ying yin	224
+万名	wan ming	224
+接获	jie huo	224
+佣兵	yong bing	222
+此一	ci yi	220
+文创	wen chuang	191
+磨练	mo lian	175
+师团	shi tuan	168
+梧州	wu zhou	167
+耕种	geng zhong	158
+著述	zhu shu	158
+使然	shi ran	153
+朦胧	meng long	140
+主因	zhu yin	139
+亚运	ya yun	133
+灯会	deng hui	133
+刑部	xing bu	128
+岸上	an shang	124
+思科	si ke	122
