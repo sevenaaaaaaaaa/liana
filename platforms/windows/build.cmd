@@ -26,6 +26,7 @@ if not exist "%HERE%build\obj_settings" mkdir "%HERE%build\obj_settings"
 if not exist "%HERE%build\obj_pet" mkdir "%HERE%build\obj_pet"
 if not exist "%HERE%build\obj_tools" mkdir "%HERE%build\obj_tools"
 if not exist "%HERE%build\obj_ai" mkdir "%HERE%build\obj_ai"
+if not exist "%HERE%build\obj_link" mkdir "%HERE%build\obj_link"
 if not exist "%HERE%build\obj_test" mkdir "%HERE%build\obj_test"
 
 echo ==^> 1/6 Rust 静态库（x86_64-pc-windows-msvc，staticlib）
