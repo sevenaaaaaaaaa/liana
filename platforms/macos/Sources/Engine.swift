@@ -218,6 +218,11 @@ final class LianaEngine {
         invalidateComposition()
     }
 
+    /// 重置预测与个人二元组上下文（切应用、回车、标点、光标移动等句界处调用）。
+    func resetContext() {
+        if let h = handle { liana_reset_context(h) }
+    }
+
     /// 候选是否以繁体呈现（学习与重排仍以简体为准）。
     var isTraditional: Bool {
         guard let h = handle else { return false }

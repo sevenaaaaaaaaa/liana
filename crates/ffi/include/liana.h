@@ -68,7 +68,11 @@ int32_t liana_feed(LianaSession *session, const char *utf8_char);
 
 int32_t liana_backspace(LianaSession *session);
 
+/* 清空组合缓冲（保留已提交上下文与联想词上下文）。 */
 void liana_clear(LianaSession *session);
+
+/* 重置预测/二元组上下文（切应用、回车换行、句末标点等句界处调用，避免跨句污染个人二元组）。 */
+void liana_reset_context(LianaSession *session);
 
 /* 切换模式，返回 1 表示成功。 */
 /* 目标语言候选（目前只有 "en"）：打开后中文候选照常在最前，目标语言的词义

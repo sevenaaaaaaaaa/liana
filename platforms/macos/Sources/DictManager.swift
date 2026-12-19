@@ -12,6 +12,7 @@ extension Notification.Name {
 enum CandidatePreferences {
     static let pageSizeKey = "LianaCandidatePageSize"
     static let predictionsEnabledKey = "LianaPredictionsEnabled"
+    static let predictionAutoHideKey = "LianaPredictionAutoHide"
     static let predictionDigitSelectKey = "LianaPredictionDigitSelect"
     static let targetLanguageKey = "liana.targetLanguage"
 
@@ -35,6 +36,19 @@ enum CandidatePreferences {
         }
         set {
             UserDefaults.standard.set(newValue, forKey: predictionsEnabledKey)
+            NotificationCenter.default.post(name: .lianaCandidatePrefsChanged, object: nil)
+        }
+    }
+
+    /// 上屏后联想窗在无操作时自动淡出（默认开启：1.8 秒自动收起、点击外部立关、4 字以上长句不自动弹出）。
+    static var predictionAutoHide: Bool {
+        get {
+            UserDefaults.standard.object(forKey: predictionAutoHideKey) == nil
+                ? true
+                : UserDefaults.standard.bool(forKey: predictionAutoHideKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: predictionAutoHideKey)
             NotificationCenter.default.post(name: .lianaCandidatePrefsChanged, object: nil)
         }
     }

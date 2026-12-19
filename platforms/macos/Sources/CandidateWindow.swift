@@ -20,6 +20,7 @@ final class CandidateWindowController {
     private var onContext: ((Int, NSPoint) -> Void)?
     private var theme: CandidateTheme
     private var themeObserver: NSObjectProtocol?
+    private var visibilityToken: UInt64 = 0
 
     private(set) var page = 0
 
@@ -127,6 +128,15 @@ final class CandidateWindowController {
 
     var isVisible: Bool { panel.isVisible }
 
+    /// 鼠标指针当前是否正悬停在候选/联想窗内（供自动淡出定时器暂缓收起）。
+    var isMouseInside: Bool {
+        panel.isVisible && panel.frame.contains(NSEvent.mouseLocation)
+    }
+
+    func containsScreenPoint(_ point: NSPoint) -> Bool {
+        panel.isVisible && panel.frame.contains(point)
+    }
+
     /// 开发用：把当前候选窗渲染成 PNG（离屏，不依赖屏幕录制权限）。
     func snapshot(to path: String) {
         panel.layoutIfNeeded()
@@ -205,12 +215,15 @@ final class CandidateWindowController {
         let size = row.fittingSize
         let maxWidth = (NSScreen.main?.visibleFrame.width ?? 1440) - 48
         panel.setContentSize(NSSize(width: min(max(80, size.width), maxWidth), height: max(36, size.height)))
+        visibilityToken &+= 1
         let wasVisible = panel.isVisible
         if let lineRect {
             position(near: lineRect)
         }
         if !wasVisible {
             panel.alphaValue = 0
+        } else {
+            panel.alphaValue = 1
         }
         panel.orderFrontRegardless()
         if !wasVisible {
@@ -243,11 +256,23 @@ final class CandidateWindowController {
         print("\(prefix) panel=\(panel.frame.size) row=\(row.frame.size) fitting=\(row.fittingSize)")
     }
 
-    func hide() {
-        if panel.isVisible {
+    func hide(animated: Bool = false) {
+        visibilityToken &+= 1
+        guard panel.isVisible else { return }
+        if !animated {
             panel.alphaValue = 0
             panel.orderOut(nil)
+            return
         }
+        let token = visibilityToken
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, self.visibilityToken == token else { return }
+            self.panel.orderOut(nil)
+        })
     }
 
     /// 提示条（网址模式等）：复用候选窗的玻璃外观。
@@ -262,12 +287,15 @@ final class CandidateWindowController {
         row.addArrangedSubview(label)
         let size = row.fittingSize
         panel.setContentSize(NSSize(width: max(120, size.width), height: max(32, size.height)))
+        visibilityToken &+= 1
         let wasVisible = panel.isVisible
         if let lineRect {
             position(near: lineRect)
         }
         if !wasVisible {
             panel.alphaValue = 0
+        } else {
+            panel.alphaValue = 1
         }
         panel.orderFrontRegardless()
         if !wasVisible {

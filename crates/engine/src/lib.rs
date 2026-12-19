@@ -716,65 +716,136 @@ impl Session {
             }
         };
 
-        // 1) 用户个人二元组（绝对最高权重：越用越懂个人表达）
+        // 1) 用户个人二元组：
+        //    - count >= 2（确认重复过的个人表达习惯）：最高优先级；
+        //    - count == 1（单次偶发共现，可能是跨句残影）：仅温和加权，不抢夺高频自然搭配的首位。
+        let mut weak_user_pairs: HashMap<String, f64> = HashMap::new();
         for (next, count) in self.user.next_words(prev, limit * 2) {
-            let s = 60.0 + 4.0 * (count as f64 + 1.0).ln();
-            push(next, s);
+            if count >= 2 {
+                let s = 50.0 + 4.0 * (count as f64).ln();
+                push(next, s);
+            } else if count == 1 {
+                weak_user_pairs.insert(next.to_string(), 4.5);
+                push(next, 16.0);
+            }
         }
 
-        // 2) 词典扩展词（以刚上屏词或上下文末尾 2 字为前缀的更长词条，高精准）
+        // 2) 词典扩展词（以刚上屏词为前缀的更长词条：如「人工」→「智能」、「手机」→「号码」、「软件」→「下载」）
         let prev_chars = prev.chars().count();
         if (1..=4).contains(&prev_chars) {
-            for (suffix, freq) in self.dict.associations(prev, limit * 3) {
+            for (suffix, freq) in self.dict.associations(prev, limit * 4) {
                 let suffix_len = suffix.chars().count();
-                // 刚上屏 1 字时，要求词频足够高，避免生僻词联想
-                if prev_chars == 1 && freq < 500 {
+                // 频次门槛：过滤生僻成语（如「开心见肠/猫脸/丸」「不过尔尔」）
+                if prev_chars == 1 && freq < 1_500 {
                     continue;
                 }
-                let len_bonus = if suffix_len >= 2 { 2.0 } else { 0.0 };
-                let s = 24.0 + (freq as f64).ln() * 1.15 + len_bonus;
+                if prev_chars >= 2 && freq < 500 {
+                    continue;
+                }
+                // 2 字及以上词截出的 1 字后缀（如「大家→庭」「苹果→园」「不过→瘾」）
+                // 仅保留极高频复合词，避免黏着语素单独上榜
+                if prev_chars >= 2 && suffix_len == 1 && freq < 5_000 {
+                    continue;
+                }
+                let len_bonus = if suffix_len >= 2 { 3.2 } else { 0.0 };
+                let s = 22.0 + (freq as f64).ln() * 1.15 + len_bonus;
                 push(&suffix, s);
             }
         }
-        // 上下文末尾 2 字（覆盖「上屏 1 字 + 之前 1 字」形成的连环词，如「人工」+「智」→「能」）
-        let tail2: String = context
-            .chars()
-            .rev()
-            .take(2)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        if tail2 != prev && tail2.chars().count() == 2 && tail2.chars().all(is_phrase_char) {
-            for (suffix, freq) in self.dict.associations(&tail2, limit * 2) {
-                let s = 21.0 + (freq as f64).ln();
-                push(&suffix, s);
+        // 仅在刚上屏单字时启用「上下文末 2 字」扩展（如「人工」+「智」→「能」），
+        // 避免 2+ 字词被跨词拼接或截尾误联想
+        if prev_chars == 1 {
+            let tail2: String = context
+                .chars()
+                .rev()
+                .take(2)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            if tail2 != prev && tail2.chars().count() == 2 && tail2.chars().all(is_phrase_char) {
+                for (suffix, freq) in self.dict.associations(&tail2, limit * 2) {
+                    if freq < 1_200 {
+                        continue;
+                    }
+                    let s = 20.0 + (freq as f64).ln() * 1.05;
+                    push(&suffix, s);
+                }
             }
         }
 
-        // 3) 字级搭配模型自然接续（经词典常用词频校验，拒绝无意义残片；与扩展词双重命中时叠加加成）
+        // 3) 字级搭配模型自然接续（直接全范围流式过滤，绝不被长尾异常尖峰或非词残片挤占配额）
         if let Some(lm) = self.dict.collocations() {
-            let lm_ctx = if context.chars().count() >= 2 {
+            let lm_ctx: &str = if prev_chars >= 2 {
+                prev
+            } else if context.chars().count() >= 2 {
                 context.as_str()
             } else {
                 prev
             };
-            for (suffix, lm_score) in lm.predict_next(lm_ctx, limit * 8) {
-                if suffix == prev || !suffix.chars().all(is_phrase_char) || self.user.is_banned(&suffix) {
-                    continue;
+            // 按 n-gram 长度做归一化（实测 octagram 中高频 4-gram 集中在 18.0–18.4，18.5+ 多为异常长尾尖峰）
+            let mut lm_best: HashMap<String, f64> = HashMap::new();
+            lm.for_each_next(lm_ctx, |suffix, raw, ngram_len| {
+                if suffix == prev
+                    || !suffix.chars().all(is_phrase_char)
+                    || self.user.is_banned(suffix)
+                {
+                    return;
                 }
+                let wf = self.dict.word_freq(suffix);
+                let char_len = suffix.chars().count();
+                let min_freq = if char_len == 1 { 10_000 } else { 1_500 };
+                if wf < min_freq {
+                    return;
+                }
+                // 过滤挂尾「的」的短残片（如「贵的/生的/长的/男的」），保留真正高频词（「好的/真的/我的/新的」）
+                if char_len == 2 && suffix.ends_with('的') && wf < 40_000 {
+                    return;
+                }
+                // 对 4-gram 中高于 18.45 的 octagram 长尾异常尖峰（如「如果律师=20.6」「可以那是=20.5」「时候不得=19.6」）
+                // 主动降权而非抬权，让真正自然的高频搭配（18.0–18.4）稳居前排。
+                let raw_f = f64::from(raw);
+                let norm = match ngram_len {
+                    4 => {
+                        if raw_f > 18.55 {
+                            // 异常长尾尖峰：大幅压低（压至弱搭配区间）
+                            ((18.4 - (raw_f - 18.4) * 2.5 - 14.0) / 4.4).clamp(0.0, 0.55)
+                        } else {
+                            ((raw_f - 14.0) / 4.4).clamp(0.0, 1.0)
+                        }
+                    }
+                    3 => {
+                        if raw_f > 16.35 {
+                            ((16.1 - (raw_f - 16.1) * 2.0 - 11.5) / 4.6).clamp(0.0, 0.55)
+                        } else {
+                            ((raw_f - 11.5) / 4.6).clamp(0.0, 1.0)
+                        }
+                    }
+                    _ => ((raw_f.min(11.5) - 8.5) / 3.0).clamp(0.0, 1.0),
+                };
+                if norm <= 0.15 {
+                    return;
+                }
+                let slot = lm_best.entry(suffix.to_string()).or_insert(0.0);
+                if norm > *slot {
+                    *slot = norm;
+                }
+            });
+
+            for (suffix, norm) in lm_best {
                 let wf = self.dict.word_freq(&suffix);
                 let char_len = suffix.chars().count();
-                // 1 字接续要求极高频单字；2 字及以上要求词典里确实是常用词
-                let min_freq = if char_len == 1 { 8_000 } else { 800 };
-                if wf < min_freq {
-                    continue;
-                }
-                let lm_delta = (f64::from(lm_score) - 8.0).clamp(0.0, 12.0);
+                // 词频取对数并在 6 万处平滑折弯：既不让「一个/我们」靠总词频霸榜，
+                // 又保留高频词之间的真实排序梯度（避免封顶打平退化成 Unicode 码点序）。
+                let wf_f = wf as f64;
+                let wf_term = wf_f.min(60_000.0).ln() + (wf_f / 60_000.0).max(1.0).ln() * 0.25;
+                let len_pref = if char_len >= 2 { 1.4 } else { 0.0 };
+                let weak_bonus = weak_user_pairs.get(&suffix).copied().unwrap_or(0.0);
                 if let Some(existing) = scores.get_mut(&suffix) {
-                    *existing += lm_delta * 0.45;
+                    // 词典扩展词 + 搭配模型双重印证（如「人工智能」「今天下午」「解决问题」）额外加分
+                    *existing += norm * 5.0 + weak_bonus;
                 } else {
-                    let s = 12.0 + lm_delta * 0.85 + (wf as f64).ln() * 0.65;
+                    let s = 12.0 + norm * 12.5 + wf_term * 0.55 + len_pref + weak_bonus;
                     let boosted = s + self.user.bonus(&suffix) * 0.5;
                     scores.insert(suffix, boosted);
                 }
@@ -3359,15 +3430,25 @@ mod tests {
         let chained = s.predictions(5);
         assert_eq!(chained[0].text, "时代", "{chained:?}");
 
-        // 3) 用户个人二元组优先于默认词典/模型
+        // 3) 用户个人二元组：单次偶发共现不应劫持高频自然搭配首位；重复 >= 2 次确认个人习惯后才登顶
         s.commit_external("今天");
         s.commit_external("客服");
         s.commit_external("今天");
+        let once_preds = s.predictions(5);
+        assert_eq!(once_preds[0].text, "天气", "单次偶发跨句共现不应压过高频自然搭配: {once_preds:?}");
+
+        s.commit_external("客服");
+        s.commit_external("今天");
         let user_preds = s.predictions(5);
-        assert_eq!(user_preds[0].text, "客服", "用户个人二元组应排第一: {user_preds:?}");
+        assert_eq!(user_preds[0].text, "客服", "重复 >=2 次的用户个人二元组应排第一: {user_preds:?}");
         assert!(user_preds.iter().any(|c| c.text == "天气"), "{user_preds:?}");
 
-        // 4) 屏蔽词不出现在联想里
+        // 4) reset_context 清空上下文，避免跨句/切换应用污染二元组与联想
+        s.reset_context();
+        assert!(s.predictions(5).is_empty());
+
+        // 5) 屏蔽词不出现在联想里
+        s.commit_external("今天");
         assert!(s.ban_candidate("客服"));
         let after_ban = s.predictions(5);
         assert!(!after_ban.iter().any(|c| c.text == "客服"), "{after_ban:?}");

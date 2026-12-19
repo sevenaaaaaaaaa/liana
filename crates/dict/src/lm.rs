@@ -357,40 +357,40 @@ impl Collocations {
         total
     }
 
-    /// 联想词预测（基于 LMC2 按键升序块索引的 O(log B) 范围扫描）：
-    /// 以 `context` 末尾 2 字（优先）或末尾 1 字为前缀，提取搭配分最高的 1～2 字自然接续。
-    pub fn predict_next(&self, context: &str, limit: usize) -> Vec<(String, f32)> {
-        if self.blocks_count == 0 || limit == 0 {
-            return Vec::new();
+    /// 遍历 `context` 在搭配模型中的自然接续片段：回调 `(suffix, raw_score, ngram_len)`。
+    /// - 3 字及以上上下文：扫描末 3 字（4-gram，提取 1 字接续）+ 末 2 字（3/4-gram，提取 1～2 字接续），绝不退回单字；
+    /// - 2 字上下文：仅扫描末 2 字（3/4-gram），绝不退回单字；
+    /// - 1 字上下文：扫描单字（2/3-gram，限制接续 1～2 字）。
+    pub fn for_each_next(&self, context: &str, mut visit: impl FnMut(&str, f32, usize)) {
+        if self.blocks_count == 0 {
+            return;
         }
         let tail: Vec<char> = context
             .chars()
             .rev()
-            .take(2)
+            .take(3)
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
             .collect();
         if tail.is_empty() {
-            return Vec::new();
+            return;
         }
-        let mut scores: HashMap<String, f32> = HashMap::new();
         let mask = (1u64 << SLOT_BITS) - 1;
+        let mut suffix = String::with_capacity(12);
 
-        // 扫描 [min_key, max_key] 区间，提取从第 `prefix_len` 个字开始的接续文本
-        let mut scan_prefix = |prefix: &[char], bonus_offset: f32, max_scan: usize| -> usize {
+        let mut scan_prefix = |prefix: &[char], max_suffix_chars: usize, max_scan: usize| {
             let prefix_len = prefix.len();
             if prefix_len == 0 || prefix_len >= MAX_KEY_CHARS {
-                return scores.len();
+                return;
             }
             let Some(base_key) = pack(&self.index, prefix) else {
-                return scores.len();
+                return;
             };
             let rest_bits = SLOT_BITS * (MAX_KEY_CHARS - prefix_len) as u32;
             let min_key = base_key | (1u64 << (rest_bits - SLOT_BITS));
             let max_key = base_key | ((1u64 << rest_bits) - 1);
 
-            // 找到最后一个块首键 <= min_key 的块（或块 0）
             let mut lo = 0usize;
             let mut hi = self.blocks_count;
             while lo < hi {
@@ -436,7 +436,8 @@ impl Collocations {
                     if scanned > max_scan {
                         break 'blocks;
                     }
-                    let mut suffix = String::new();
+                    suffix.clear();
+                    let mut suffix_chars = 0usize;
                     let mut valid = true;
                     for i in prefix_len..MAX_KEY_CHARS {
                         let shift = SLOT_BITS * (MAX_KEY_CHARS - 1 - i) as u32;
@@ -445,36 +446,56 @@ impl Collocations {
                             break;
                         }
                         match self.chars.get(slot - 1) {
-                            Some(&ch) => suffix.push(ch),
+                            Some(&ch) => {
+                                suffix.push(ch);
+                                suffix_chars += 1;
+                            }
                             None => {
                                 valid = false;
                                 break;
                             }
                         }
                     }
-                    if valid && !suffix.is_empty() {
-                        let s = dequantize(val) + bonus_offset;
-                        let entry = scores.entry(suffix).or_insert(f32::NEG_INFINITY);
-                        if s > *entry {
-                            *entry = s;
-                        }
+                    if valid && suffix_chars > 0 && suffix_chars <= max_suffix_chars {
+                        visit(&suffix, dequantize(val), prefix_len + suffix_chars);
                     }
                 }
             }
-            scores.len()
         };
 
-        // 优先用 2 字上下文（全量扫描该 2 字前缀区间，避免截断后半段 Unicode 汉字）
-        let mut found = 0usize;
-        if tail.len() == 2 {
-            found = scan_prefix(&tail, 1.5, 65_536);
+        match tail.len() {
+            3 => {
+                scan_prefix(&tail, 1, 8_192);
+                scan_prefix(&tail[1..], 2, 65_536);
+            }
+            2 => {
+                scan_prefix(&tail, 2, 65_536);
+            }
+            _ => {
+                scan_prefix(&tail, 2, 24_000);
+            }
         }
-        // 仅当上下文只有 1 个字（或 2 字上下文几乎无命中）时才退回 1 字上下文，
-        // 避免如「人工」退回「工」串出无关的「工作」「工具」
-        if tail.len() == 1 || found < limit {
-            scan_prefix(&tail[tail.len() - 1..], 0.0, 20_000);
-        }
+    }
 
+    /// 联想词预测（基于 LMC2 按键升序块索引的 O(log B) 范围扫描）：
+    /// 按归一化搭配分返回前 `limit` 条接续文本。
+    pub fn predict_next(&self, context: &str, limit: usize) -> Vec<(String, f32)> {
+        if self.blocks_count == 0 || limit == 0 {
+            return Vec::new();
+        }
+        let mut scores: HashMap<String, f32> = HashMap::new();
+        self.for_each_next(context, |suffix, raw, ngram_len| {
+            // 抑制 octagram 中极少数 18.5–20.7 的长尾异常尖峰（如「如果律师=20.6」「时候不得=19.6」）
+            let capped = match ngram_len {
+                4 => raw.min(18.4),
+                3 => raw.min(16.1),
+                _ => raw.min(11.5),
+            };
+            let entry = scores.entry(suffix.to_string()).or_insert(f32::NEG_INFINITY);
+            if capped > *entry {
+                *entry = capped;
+            }
+        });
         let mut out: Vec<(String, f32)> = scores.into_iter().collect();
         out.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         out.truncate(limit);

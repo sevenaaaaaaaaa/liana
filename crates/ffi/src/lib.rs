@@ -548,6 +548,17 @@ pub unsafe extern "C" fn liana_clear(session: *mut LianaSession) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn liana_reset_context(session: *mut LianaSession) {
+    if session.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let session = unsafe { &mut *session };
+        session.inner.reset_context();
+    }));
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn liana_set_mode(
     session: *mut LianaSession,
     mode: *const c_char,

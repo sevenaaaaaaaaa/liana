@@ -967,6 +967,11 @@ struct InputPage: View {
                 )
                 if CandidatePreferences.predictionsEnabled {
                     ToggleRow(
+                        title: "无操作自动收起联想窗",
+                        detail: "空格确认后 1.8 秒无操作或点击外部自动淡出，4 字以上整句不自动弹出（悬停或按 ↓ / Tab 可保持）",
+                        isOn: model.binding({ CandidatePreferences.predictionAutoHide }, { CandidatePreferences.predictionAutoHide = $0 })
+                    )
+                    ToggleRow(
                         title: "联想词允许数字键直选",
                         detail: "关闭时待选态不拦截数字键，避免打「今天10点」误触；按 ↓ / Tab 激活后仍可用数字选词",
                         isOn: model.binding({ CandidatePreferences.predictionDigitSelect }, { CandidatePreferences.predictionDigitSelect = $0 })

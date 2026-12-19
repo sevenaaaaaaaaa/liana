@@ -43,6 +43,17 @@ final class LianaInputController: IMKInputController {
     private var predictionCandidates: [Candidate] = []
     /// 联想词高亮下标：nil = 待选态（不劫持空格/回车/数字）；按 ↓/Tab 后激活。
     private var predictionSelectedIndex: Int? = nil
+    /// 联想窗无操作自动淡出定时器（默认 1.8 秒）。
+    private var predictionAutoHideWork: DispatchWorkItem?
+    /// 联想窗显示期间的全局点击/滚动监听（点击外部立关并截断跨句上下文）。
+    private var predictionOutsideMonitor: Any?
+
+    deinit {
+        predictionAutoHideWork?.cancel()
+        if let monitor = predictionOutsideMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
     private var shiftArmed = false
     private var shiftUsed = false
     private var openDoubleQuote = true
@@ -1310,7 +1321,10 @@ final class LianaInputController: IMKInputController {
                 exitEmojiMode(client: client)
                 return true
             }
-            guard engine.hasComposition else { return false }
+            guard engine.hasComposition else {
+                engine.resetContext()
+                return false
+            }
             engine.clear()
             selectedIndex = 0
             page = 0
@@ -1322,17 +1336,22 @@ final class LianaInputController: IMKInputController {
                commitVoiceSelection(index: 0, client: client) {
                 return true
             }
-            guard engine.hasComposition else { return false }
+            guard engine.hasComposition else {
+                engine.resetContext()
+                return false
+            }
             let keys = engine.composition.raw.count
             if let raw = engine.commitRaw() {
                 stats.recordCommit(chars: raw.count, keys: keys)
                 commit(raw, client: client, triggerPredictions: false)
             }
+            engine.resetContext()
             return true
         case 51: // Delete
             if !engine.hasComposition {
-                // 落到应用的删除：多半在删刚上屏的词——交给内核按窗口判定强负信号
+                // 落到应用的删除：多半在删刚上屏的词——交给内核按窗口判定强负信号，并重置预测上下文
                 engine.noteEvolutionDelete()
+                engine.resetContext()
                 persistEvolution()
             }
             guard engine.hasComposition else { return false }
@@ -1346,7 +1365,10 @@ final class LianaInputController: IMKInputController {
                commitVoiceSelection(index: 0, client: client) {
                 return true
             }
-            guard engine.hasComposition || engine.mode == "emoji" else { return false }
+            guard engine.hasComposition || engine.mode == "emoji" else {
+                engine.resetContext()
+                return false
+            }
             // 英文串（网址/邮箱/英文词）：空格原样上屏并带出空格，不进候选
             if engine.hasComposition, engine.composition.englishLike == true {
                 let keys = engine.composition.raw.count
@@ -1528,6 +1550,7 @@ final class LianaInputController: IMKInputController {
                 out = punct
             }
             client.insertText(out, replacementRange: NSRange(location: NSNotFound, length: 0))
+            engine.resetContext()
             window.hide()
             return true
         }
@@ -1582,6 +1605,8 @@ final class LianaInputController: IMKInputController {
                 persistUserModel()
                 PetWindowController.shared.react(.commit)
                 page = 0
+                selectedIndex = 0
+                engine.resetContext()
                 update(client)
             }
             return true
@@ -1613,6 +1638,7 @@ final class LianaInputController: IMKInputController {
         selectedIndex = 0
         page = 0
         engine.clear()
+        engine.resetContext()
         urlMode = false
         // 会话结束：截断发呆计时，避免跨应用间隙被误计
         if let last = lastEventAt {
@@ -1648,6 +1674,7 @@ final class LianaInputController: IMKInputController {
         page = 0
         selectedIndex = 0
         clearPredictions(hideWindow: false)
+        engine.resetContext()
         syncEvolutionContext()
         restoreModeForApp()
         refreshPetModeLabel()
@@ -1815,19 +1842,69 @@ final class LianaInputController: IMKInputController {
         selectedIndex = 0
         clearPredictions(hideWindow: false)
         update(client)
-        if triggerPredictions && !engine.hasComposition {
+        // 自动收起模式下，用户刚确认完 4 字及以上的完整长词/整句时通常已写完，不再自动弹出联想窗打扰；
+        // 1–3 字短词确认后短暂浮现 1.8 秒，不用时自动淡出、点击外部或按键立即消失。
+        let skipAutoForLongPhrase = CandidatePreferences.predictionAutoHide && text.count >= 4
+        if triggerPredictions && !skipAutoForLongPhrase && !engine.hasComposition {
             showPredictions(client: client)
         }
     }
 
     // MARK: - 上屏后无干扰链式联想词
 
-    private func clearPredictions(hideWindow: Bool) {
+    private func cancelPredictionAutoHide() {
+        predictionAutoHideWork?.cancel()
+        predictionAutoHideWork = nil
+    }
+
+    private func schedulePredictionAutoHide(delay: TimeInterval = 1.8) {
+        cancelPredictionAutoHide()
+        guard CandidatePreferences.predictionAutoHide,
+              !predictionCandidates.isEmpty,
+              predictionSelectedIndex == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.predictionCandidates.isEmpty, self.predictionSelectedIndex == nil else { return }
+            // 鼠标正停在联想窗上准备点击时，顺延一次再检查，避免在指针下突然消失
+            if self.window.isMouseInside {
+                self.schedulePredictionAutoHide(delay: 1.2)
+                return
+            }
+            self.clearPredictions(hideWindow: true, animated: true)
+        }
+        predictionAutoHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func installPredictionOutsideMonitor() {
+        guard predictionOutsideMonitor == nil else { return }
+        predictionOutsideMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        ) { [weak self] _ in
+            guard let self, !self.predictionCandidates.isEmpty else { return }
+            if !self.window.containsScreenPoint(NSEvent.mouseLocation) {
+                DispatchQueue.main.async {
+                    self.clearPredictions(hideWindow: true)
+                    self.engine.resetContext()
+                }
+            }
+        }
+    }
+
+    private func removePredictionOutsideMonitor() {
+        if let monitor = predictionOutsideMonitor {
+            NSEvent.removeMonitor(monitor)
+            predictionOutsideMonitor = nil
+        }
+    }
+
+    private func clearPredictions(hideWindow: Bool, animated: Bool = false) {
+        cancelPredictionAutoHide()
+        removePredictionOutsideMonitor()
         let had = !predictionCandidates.isEmpty
         predictionCandidates = []
         predictionSelectedIndex = nil
         if hideWindow && had && !engine.hasComposition && !voice.isListening && voiceSettledSource == nil {
-            window.hide()
+            window.hide(animated: animated)
         }
     }
 
@@ -1858,6 +1935,12 @@ final class LianaInputController: IMKInputController {
             self.selectPrediction(index: index, client: client)
         } onContext: { [weak self] index, point in
             self?.showPredictionMenu(index: index, screenPoint: point)
+        }
+        installPredictionOutsideMonitor()
+        if predictionSelectedIndex == nil {
+            schedulePredictionAutoHide()
+        } else {
+            cancelPredictionAutoHide()
         }
     }
 
@@ -1930,6 +2013,7 @@ final class LianaInputController: IMKInputController {
     private func selectPrediction(index: Int, client: IMKTextInput) {
         guard index >= 0 && index < predictionCandidates.count else { return }
         let text = predictionCandidates[index].text
+        cancelPredictionAutoHide()
         predictionCandidates = []
         predictionSelectedIndex = nil
         engine.recordCommit(text)
@@ -1946,6 +2030,7 @@ final class LianaInputController: IMKInputController {
             predictionSelectedIndex = nil
             presentPredictions(client: client)
         } else {
+            clearPredictions(hideWindow: true)
             window.hide()
         }
     }
@@ -1953,7 +2038,8 @@ final class LianaInputController: IMKInputController {
     private func showPredictionMenu(index: Int, screenPoint: NSPoint) {
         guard index >= 0 && index < predictionCandidates.count else { return }
         let text = predictionCandidates[index].text
-        guard text.count >= 2 else { return }
+        guard !text.isEmpty else { return }
+        cancelPredictionAutoHide()
         let menu = NSMenu()
         menu.autoenablesItems = false
         let ban = NSMenuItem(title: "不再联想「\(text)」", action: #selector(banPredictionFromMenu(_:)), keyEquivalent: "")
@@ -1962,6 +2048,9 @@ final class LianaInputController: IMKInputController {
         ban.isEnabled = true
         menu.items = [ban]
         menu.popUp(positioning: nil, at: screenPoint, in: nil)
+        if !predictionCandidates.isEmpty && predictionSelectedIndex == nil {
+            schedulePredictionAutoHide()
+        }
     }
 
     @objc private func banPredictionFromMenu(_ sender: NSMenuItem) {

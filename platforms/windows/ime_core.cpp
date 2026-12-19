@@ -820,6 +820,7 @@ KeyAction ImeControllerCore::OnCompositionTerminated() {
     KeyAction act;
     if (session_) {
         liana_clear(session_);
+        liana_reset_context(session_);
         RefreshCompositionFromEngine();
     }
     ClearPredictions();
