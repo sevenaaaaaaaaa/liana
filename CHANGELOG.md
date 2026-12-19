@@ -2,7 +2,7 @@
 
 松萝 Liana 面向用户的版本记录，新版本在上。每日构建见 GitHub Releases 中的 **Nightly** 预发布。
 
-## Unreleased
+## 0.44.0 — 2026-12-19 · Windows 跨端联动中心 + 四轮安全审计修复（PetLink 加密、词频同步保护）
 
 ### Windows：桌面全家桶追平 + 跨端联动中心（liana-link.exe）
 
