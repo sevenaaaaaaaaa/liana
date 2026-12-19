@@ -141,7 +141,7 @@ final class KeyboardTransientLayer: UIView {
         panel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(panel)
 
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -363,6 +363,250 @@ final class CandidateChipButton: UIButton {
             setTitleColor(LianaPalette.ink, for: .normal)
             pillView.layer.borderWidth = 0
             pillView.layer.borderColor = nil
+        }
+    }
+}
+
+/// 键盘扩展专用 `UIScrollView`：彻底关闭 iOS 26+ Liquid Glass 自动附着的四边柔边模糊口袋
+///（`UIScrollEdgeEffect`，默认 `isHidden = false`），避免滚动内容在靠近边缘时被系统糊成毛玻璃。
+final class LianaScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentInsetAdjustmentBehavior = .never
+        disableSystemScrollEdgeEffects()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        contentInsetAdjustmentBehavior = .never
+        disableSystemScrollEdgeEffects()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        disableSystemScrollEdgeEffects()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        disableSystemScrollEdgeEffects()
+    }
+
+    func disableSystemScrollEdgeEffects() {
+        if #available(iOS 26.0, *) {
+            if !topEdgeEffect.isHidden { topEdgeEffect.isHidden = true }
+            if !leftEdgeEffect.isHidden { leftEdgeEffect.isHidden = true }
+            if !bottomEdgeEffect.isHidden { bottomEdgeEffect.isHidden = true }
+            if !rightEdgeEffect.isHidden { rightEdgeEffect.isHidden = true }
+        }
+    }
+}
+
+/// Layer 1 候选栏专用纯 `UIView` 横向滚动视口（不继承 `UIScrollView`）：
+///
+/// 根治 iOS 26 真机上系统键盘 Liquid Glass 宿主对顶部 `UIScrollView` 自动叠加柔边高斯模糊遮罩
+///（`UIScrollEdgeEffect` / `_UIScrollPocket`）的顽疾：
+/// - 自身是纯 `UIView`，从类型与视图树层面完全不触发 UIKit 任何 `UIScrollView` 边缘模糊启发式；
+/// - 保留完整横向跟手拖拽、120Hz 惯性滑行、越界阻尼回弹与点击选词；
+/// - 仅在水平拖动占主导时接管手势，完全不干扰候选词上滑直上屏与长按手势。
+final class CandidateStripViewport: UIView, UIGestureRecognizerDelegate {
+    let strip = UIStackView()
+
+    private var leadingConstraint: NSLayoutConstraint!
+    private var offsetX: CGFloat = 0
+    private var panStartOffsetX: CGFloat = 0
+    private var velocityX: CGFloat = 0
+    private var displayLink: CADisplayLink?
+    private var lastFrameTimestamp: CFTimeInterval = 0
+
+    var currentOffsetX: CGFloat { offsetX }
+    var maxScrollOffset: CGFloat {
+        max(0, strip.bounds.width - bounds.width)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = true
+        accessibilityIdentifier = "candidates.scroll"
+
+        strip.axis = .horizontal
+        strip.alignment = .fill
+        strip.spacing = 6
+        strip.layoutMargins = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 6)
+        strip.isLayoutMarginsRelativeArrangement = true
+        strip.insetsLayoutMarginsFromSafeArea = false
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(strip)
+
+        leadingConstraint = strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0)
+        NSLayoutConstraint.activate([
+            leadingConstraint,
+            strip.topAnchor.constraint(equalTo: topAnchor),
+            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delegate = self
+        addGestureRecognizer(pan)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        stopMomentum()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 视口尺寸或候选内容变化时，把偏移夹紧到有效区间内
+        if displayLink == nil {
+            let clamped = min(max(0, offsetX), maxScrollOffset)
+            if abs(clamped - offsetX) > 0.5 {
+                applyOffset(clamped)
+            }
+        }
+    }
+
+    func resetScrollOffset() {
+        stopMomentum()
+        layer.removeAllAnimations()
+        applyOffset(0)
+    }
+
+    func scroll(to x: CGFloat, animated: Bool = false) {
+        stopMomentum()
+        let clamped = min(max(0, x), maxScrollOffset)
+        if animated && window != nil {
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                usingSpringWithDamping: 0.9,
+                initialSpringVelocity: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.applyOffset(clamped)
+                self.layoutIfNeeded()
+            }
+        } else {
+            applyOffset(clamped)
+        }
+    }
+
+    private func applyOffset(_ x: CGFloat) {
+        offsetX = x
+        leadingConstraint.constant = -x
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let v = pan.velocity(in: self)
+        // 仅水平滑动占主导时接管，纵向滑动留给候选词上滑直上屏
+        return abs(v.x) > abs(v.y) && maxScrollOffset > 0.5
+    }
+
+    // MARK: - 拖拽与 120Hz 惯性滑行
+
+    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            stopMomentum()
+            panStartOffsetX = offsetX
+
+        case .changed:
+            let dx = pan.translation(in: self).x
+            let raw = panStartOffsetX - dx
+            let maxX = maxScrollOffset
+            let damped: CGFloat
+            if raw < 0 {
+                damped = raw * 0.35
+            } else if raw > maxX {
+                damped = maxX + (raw - maxX) * 0.35
+            } else {
+                damped = raw
+            }
+            applyOffset(damped)
+
+        case .ended, .cancelled, .failed:
+            let maxX = maxScrollOffset
+            if offsetX < 0 || offsetX > maxX {
+                snapBackToBounds()
+                return
+            }
+            let vx = -pan.velocity(in: self).x
+            if abs(vx) > 90 && maxX > 0 {
+                startMomentum(initialVelocityX: vx)
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func startMomentum(initialVelocityX: CGFloat) {
+        stopMomentum()
+        velocityX = initialVelocityX
+        lastFrameTimestamp = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(stepMomentum(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopMomentum() {
+        displayLink?.invalidate()
+        displayLink = nil
+        velocityX = 0
+    }
+
+    @objc private func stepMomentum(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let dt = min(max(now - lastFrameTimestamp, 1.0 / 240.0), 1.0 / 20.0)
+        lastFrameTimestamp = now
+
+        let nextX = offsetX + velocityX * CGFloat(dt)
+        let maxX = maxScrollOffset
+
+        // 每秒指数衰减（近似 UIScrollView normal decelerationRate）
+        let decay = pow(0.06, dt)
+        velocityX *= CGFloat(decay)
+
+        if nextX <= 0 {
+            applyOffset(0)
+            stopMomentum()
+            return
+        }
+        if nextX >= maxX {
+            applyOffset(maxX)
+            stopMomentum()
+            return
+        }
+        applyOffset(nextX)
+
+        if abs(velocityX) < 18 {
+            stopMomentum()
+        }
+    }
+
+    private func snapBackToBounds() {
+        stopMomentum()
+        let target = min(max(0, offsetX), maxScrollOffset)
+        UIView.animate(
+            withDuration: 0.26,
+            delay: 0,
+            usingSpringWithDamping: 0.86,
+            initialSpringVelocity: 0,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.applyOffset(target)
+            self.layoutIfNeeded()
         }
     }
 }

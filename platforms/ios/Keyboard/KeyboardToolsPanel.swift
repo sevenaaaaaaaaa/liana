@@ -50,7 +50,7 @@ final class KeyboardToolsPanel: UIView {
         tabs.addAction(UIAction { [weak self] _ in self?.render(); if let self { LianaMotion.reveal(self.content) } }, for: .valueChanged)
         let header = UIStackView(arrangedSubviews: [back, tabs]); header.spacing = 4
         header.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        let scroll = UIScrollView(); scroll.contentInsetAdjustmentBehavior = .never; scroll.showsVerticalScrollIndicator = false
+        let scroll = LianaScrollView(); scroll.contentInsetAdjustmentBehavior = .never; scroll.showsVerticalScrollIndicator = false
         content.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(content)
         NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 8),content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -8),content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -16)])
         message.isHidden = true; message.numberOfLines = 3; message.accessibilityIdentifier = "tools.status"
@@ -104,7 +104,7 @@ final class KeyboardToolsPanel: UIView {
                 return chip
             })
             chips.spacing = 4
-            let chipScroll = UIScrollView()
+            let chipScroll = LianaScrollView()
             chipScroll.showsHorizontalScrollIndicator = false
             chipScroll.translatesAutoresizingMaskIntoConstraints = false
             chips.translatesAutoresizingMaskIntoConstraints = false

@@ -24,7 +24,7 @@ final class BluetoothDevicePanel: UIView {
         super.init(frame: .zero)
         accessibilityIdentifier = "devices.panel"
         backgroundColor = LianaTheme.bg
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)

@@ -104,7 +104,7 @@ final class ClipboardPanel: UIView {
         let stack = LianaUI.vertical([previewCard, codeButton, insert, card, insertTranslationButton, translateButton, actions, note], spacing: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.showsVerticalScrollIndicator = false
         scroll.translatesAutoresizingMaskIntoConstraints = false

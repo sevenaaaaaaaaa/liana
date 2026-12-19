@@ -298,9 +298,17 @@ final class KeyboardSurfaceView: UIView {
         if hasActiveOverlay?(point) == true {
             return super.hitTest(point, with: event)
         }
+        // 触控路由铁律：凡原生命中任意 UIScrollView（如九宫格左栏选音轨、分体工作台候选区）
+        // 或非 .keyboardKey 的交互控件，一律原生放行，绝不被 Voronoi 键帽吸附劫持。
+        if let nativeTarget = super.hitTest(point, with: event),
+           nativeTarget !== self,
+           Self.shouldPassThroughToNative(nativeTarget, stoppingAt: self) {
+            return nativeTarget
+        }
         let rects = collectKeyRects()
         guard let hit = VoronoiKeyHitTester.nearest(to: point, in: rects, maxDistance: 24),
-              let btn = buttonByID[hit.id] else {
+              let btn = buttonByID[hit.id],
+              Self.isEffectivelyVisibleKey(btn, stoppingAt: self) else {
             return super.hitTest(point, with: event)
         }
         // 地球键（handleInputModeList）与带 UIMenu 的键（中/英、？！、.com 等）交由系统按钮原生处理。
@@ -308,6 +316,29 @@ final class KeyboardSurfaceView: UIView {
             return btn
         }
         return self
+    }
+
+    private static func shouldPassThroughToNative(_ view: UIView, stoppingAt root: UIView) -> Bool {
+        if let control = view as? UIControl, !control.accessibilityTraits.contains(.keyboardKey) {
+            return true
+        }
+        var cursor: UIView? = view
+        while let current = cursor, current !== root {
+            if current is UIScrollView { return true }
+            cursor = current.superview
+        }
+        return false
+    }
+
+    private static func isEffectivelyVisibleKey(_ button: UIButton, stoppingAt root: UIView) -> Bool {
+        guard button.isEnabled, button.accessibilityTraits.contains(.keyboardKey) else { return false }
+        var cursor: UIView? = button
+        while let current = cursor {
+            if current.isHidden || current.alpha < 0.01 { return false }
+            if current === root { return true }
+            cursor = current.superview
+        }
+        return false
     }
 
     private static func requiresNativeButtonHandling(_ button: UIButton) -> Bool {
@@ -433,6 +464,7 @@ final class KeyboardSurfaceView: UIView {
     // MARK: - 内部工具
 
     private func dispatchTap(_ button: UIButton) {
+        guard Self.isEffectivelyVisibleKey(button, stoppingAt: self) else { return }
         isDispatchingSurfaceTap = true
         button.sendActions(for: .touchUpInside)
         isDispatchingSurfaceTap = false

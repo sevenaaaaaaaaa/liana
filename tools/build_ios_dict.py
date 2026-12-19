@@ -10,8 +10,8 @@ larger frequency) for the fallback SQLite index.
 import argparse
 from pathlib import Path
 
-# core 词库里保留多少个常用字（GB2312 一二级字表约 6763，留出余量）。
-CORE_CHARS = 9000
+# core 词库里保留多少个常用字（覆盖 GB2312 一二级 6763 字 + GB18030 常用扩展字）。
+CORE_CHARS = 12000
 
 
 def read_rows(path):
@@ -71,7 +71,7 @@ def select_rows(source, limit, priors_dir=None):
     chosen = {}
     for word, readings in hot_chars:
         readings.sort(reverse=True)
-        for freq, py in readings[:2]:
+        for freq, py in readings[:3]:
             chosen[(word, py)] = freq
     # 口语包（packs/mobile/colloquial.tsv）优先落位：像「脚趾头」「牛唇不对马嘴」
     # 这类真人口语词词频不高，纯频次切片必然挤掉它们——人工策展的词必须

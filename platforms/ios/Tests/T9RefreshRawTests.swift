@@ -74,9 +74,9 @@ struct T9RefreshRawTests {
         // 3a) T9 选音筛选 + 分层退格（第一次退格先取消筛选，第二次才删末位数字）
         let firstSyl = long!.t9Syllables[0]
         engine.submit(.filterT9Syllable(firstSyl), document: nil)
-        drain("t9-filter", until: { Self.latest?.selectedT9Syllable == firstSyl })
+        drain("t9-filter", until: { Self.latest?.t9LockedSyllables == [firstSyl] })
         engine.submit(.backspace, document: nil)
-        drain("t9-bs-unfilter", until: { Self.latest?.selectedT9Syllable == nil && Self.latest?.raw == "94264" })
+        drain("t9-bs-unfilter", until: { Self.latest?.t9LockedSyllables.isEmpty == true && Self.latest?.raw == "94264" })
 
         // 3b) T9 退格回归（不能因辅助 session 非空而吞掉退格）
         engine.submit(.backspace, document: nil)
@@ -91,6 +91,67 @@ struct T9RefreshRawTests {
                      "T9 并发选词应保留剩余数字后缀：committed=\(Self.lastCommitted) raw=\(Self.latest?.raw ?? "<nil>")")
         engine.submit(.clear, document: nil)
         drain("t9-clear", until: { Self.latest?.raw == "" })
+
+        // 3d) T9 单音节多读音切音（726: san / ran / pan）+ 候选去 ASCII 噪声（绝不出 san/santa/sa）
+        feed(engine, "726")
+        drain("t9-726", until: { Self.latest?.raw == "726" })
+        let s726 = Self.latest!
+        precondition(s726.t9Syllables.contains("san") && s726.t9Syllables.contains("ran") && s726.t9Syllables.contains("pan"),
+                     "726 选音轨应包含 san/ran/pan：\(s726.t9Syllables)")
+        precondition(s726.candidates.allSatisfy { !$0.unicodeScalars.allSatisfy(\.isASCII) },
+                     "中文 T9 候选不得混入纯 ASCII 噪声（如 san/santa/sa）：\(s726.candidates.prefix(10))")
+
+        // 点 ran：绝不上屏，候选切到然/染/燃，preedit 切为 ran
+        Self.lastCommitted = ""
+        engine.submit(.filterT9Syllable("ran"), document: nil)
+        drain("t9-726-ran", until: { Self.latest?.selectedT9Syllable == "ran" && Self.latest?.preedit == "ran" })
+        precondition(Self.lastCommitted.isEmpty, "点 ran 绝不能触发误上屏：committed=\(Self.lastCommitted)")
+        precondition(Self.latest?.candidates.contains("然") == true,
+                     "锁定 ran 后候选应包含「然」：\(Self.latest?.candidates.prefix(8) ?? [])")
+        precondition(Self.latest?.candidates.contains("三") == false,
+                     "锁定 ran 后候选不应混入 san 的「三」：\(Self.latest?.candidates.prefix(8) ?? [])")
+
+        // 从 ran 直接原地切换到 pan，再点 pan 解锁
+        engine.submit(.filterT9Syllable("pan"), document: nil)
+        drain("t9-726-pan", until: { Self.latest?.selectedT9Syllable == "pan" && Self.latest?.preedit == "pan" })
+        precondition(Self.latest?.candidates.contains("盘") == true,
+                     "切到 pan 后候选应包含「盘」：\(Self.latest?.candidates.prefix(8) ?? [])")
+        engine.submit(.filterT9Syllable("pan"), document: nil)
+        drain("t9-726-unlock", until: { Self.latest?.t9LockedSyllables.isEmpty == true && Self.latest?.selectedT9Syllable == nil })
+
+        // 3e) T9 多字词组连续锁音（726468: ran + hou → 然后）+ 逐级退格解锁 + 部分选字留尾不吞数字
+        feed(engine, "468")
+        drain("t9-726468", until: { Self.latest?.raw == "726468" })
+        engine.submit(.filterT9Syllable("ran"), document: nil)
+        drain("t9-726468-lock-ran", until: { Self.latest?.t9LockedSyllables == ["ran"] })
+        precondition(Self.latest?.t9Syllables.contains("hou") == true,
+                     "锁完首音节 ran 后，左栏应自动推进展示剩余 468 的可选音节 hou：\(Self.latest?.t9Syllables ?? [])")
+        precondition(Self.latest?.candidates.contains("然后") == true,
+                     "锁 ran 后 726468 候选应包含「然后」：\(Self.latest?.candidates.prefix(10) ?? [])")
+
+        // 继续锁第二音节 hou
+        engine.submit(.filterT9Syllable("hou"), document: nil)
+        drain("t9-726468-lock-hou", until: { Self.latest?.t9LockedSyllables == ["ran", "hou"] && Self.latest?.preedit == "ran hou" })
+        precondition(Self.latest?.candidates.first == "然后",
+                     "锁定 ran + hou 后首选应为「然后」：\(Self.latest?.candidates.prefix(6) ?? [])")
+
+        // 选单字「然」：应只消耗前 3 位数字 726，保留剩余 468 继续选「后」！
+        if let ranIdx = Self.latest?.candidates.firstIndex(of: "然") {
+            Self.lastCommitted = ""
+            engine.submit(.select(ranIdx, raw: "726468", text: "然"), document: nil)
+            drain("t9-partial-char", until: { Self.lastCommitted == "然" && Self.latest?.raw == "468" })
+            precondition(Self.latest?.t9LockedSyllables == ["hou"],
+                         "消耗 ran 后音节栈应同步推进保留 hou：\(Self.latest?.t9LockedSyllables ?? [])")
+            precondition(Self.latest?.candidates.contains("后") == true,
+                         "剩余 468 应继续给出「后」候选：\(Self.latest?.candidates.prefix(8) ?? [])")
+            // 退格先解锁 hou，再退格才删数字 8
+            engine.submit(.backspace, document: nil)
+            drain("t9-pop-hou", until: { Self.latest?.t9LockedSyllables.isEmpty == true && Self.latest?.raw == "468" })
+            engine.submit(.backspace, document: nil)
+            drain("t9-del-8", until: { Self.latest?.raw == "46" })
+        }
+        engine.submit(.clear, document: nil)
+        drain("t9-phrase-clear", until: { Self.latest?.raw == "" })
 
         // 4) 全拼 3+ 字母连打 + 并发查询/内存回收稳定性回归（防 3 字母 OOM / SQLite 跨线程竞争）
         engine.submit(.mode("pinyin"), document: nil)
@@ -199,6 +260,13 @@ struct T9RefreshRawTests {
         INSERT INTO words VALUES('西','xi','94',98765,'pinyin','x','i','xi');
         INSERT INTO words VALUES('想','xiang','94264',612000,'pinyin','x','g','xiang');
         INSERT INTO words VALUES('向','xiang','94264',98000,'pinyin','x','g','xiang');
+        INSERT INTO words VALUES('三','san','726',520000,'pinyin','s','n','san');
+        INSERT INTO words VALUES('散','san','726',120000,'pinyin','s','n','san');
+        INSERT INTO words VALUES('然','ran','726',310000,'pinyin','r','n','ran');
+        INSERT INTO words VALUES('染','ran','726',90000,'pinyin','r','n','ran');
+        INSERT INTO words VALUES('盘','pan','726',180000,'pinyin','p','n','pan');
+        INSERT INTO words VALUES('后','hou','468',410000,'pinyin','h','u','hou');
+        INSERT INTO words VALUES('然后','ranhou','726468',500000,'pinyin','r','u','ranhou');
         """
         precondition(sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK, "夹具库建表失败")
         return url

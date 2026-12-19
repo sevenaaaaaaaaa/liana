@@ -61,8 +61,8 @@ final class KeyboardHeaderBar: UIView {
     // Candidate slot 子视图
     private var candidateBrandButton: LianaPressButton!
     let composingLabel = UILabel()
-    let candidateScroll = UIScrollView()
-    private let candidateStrip = UIStackView()
+    let candidateScroll = CandidateStripViewport()
+    private var candidateStrip: UIStackView { candidateScroll.strip }
     let translationChip = LianaPressButton(frame: .zero)
     private var expandCandidateButton: LianaPressButton!
     private var clearButton: LianaPressButton!
@@ -254,31 +254,10 @@ final class KeyboardHeaderBar: UIView {
         compositionWidthConstraint.isActive = true
         candidateSlot.addArrangedSubview(composingLabel)
 
-        // 3) 候选 / 联想横向滚动条（拿满全部剩余净宽，绝不设置 layer.mask）
-        candidateScroll.backgroundColor = .clear
-        candidateScroll.clipsToBounds = true
-        candidateScroll.contentInsetAdjustmentBehavior = .never
-        candidateScroll.showsHorizontalScrollIndicator = false
-        candidateScroll.accessibilityIdentifier = "candidates.scroll"
+        // 3) 候选 / 联想横向视口（纯 UIView，绝不使用 UIScrollView，彻底免疫 iOS 26 顶边 Liquid Glass 柔边模糊）
         candidateScroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
         candidateScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         candidateScroll.translatesAutoresizingMaskIntoConstraints = false
-
-        candidateStrip.axis = .horizontal
-        candidateStrip.alignment = .fill
-        candidateStrip.spacing = 6
-        candidateStrip.layoutMargins = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 6)
-        candidateStrip.isLayoutMarginsRelativeArrangement = true
-        candidateStrip.insetsLayoutMarginsFromSafeArea = false
-        candidateStrip.translatesAutoresizingMaskIntoConstraints = false
-        candidateScroll.addSubview(candidateStrip)
-        NSLayoutConstraint.activate([
-            candidateStrip.leadingAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.leadingAnchor),
-            candidateStrip.trailingAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.trailingAnchor),
-            candidateStrip.topAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.topAnchor),
-            candidateStrip.bottomAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.bottomAnchor),
-            candidateStrip.heightAnchor.constraint(equalTo: candidateScroll.frameLayoutGuide.heightAnchor),
-        ])
         candidateSlot.addArrangedSubview(candidateScroll)
 
         // 4) 双语译文芯片
@@ -481,7 +460,7 @@ final class KeyboardHeaderBar: UIView {
         renderedLearned = learned
         renderedFontSize = fontSize
 
-        candidateScroll.setContentOffset(.zero, animated: false)
+        candidateScroll.resetScrollOffset()
 
         while candidateButtons.count < items.count {
             let btn = makeCandidateButton(index: candidateButtons.count)

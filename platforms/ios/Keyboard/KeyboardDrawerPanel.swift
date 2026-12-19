@@ -32,7 +32,7 @@ final class KeyboardDrawerPanel: UIView, UIScrollViewDelegate {
     var onSelectAppearance: ((Int) -> Void)?
     var onSelectColorway: ((LianaColorway) -> Void)?
 
-    private let pager = UIScrollView()
+    private let pager = LianaScrollView()
     private let contentStack = UIStackView()
     private var subOverlayView: UIView?
     private var state: State

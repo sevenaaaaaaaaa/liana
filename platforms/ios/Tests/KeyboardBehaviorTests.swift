@@ -1731,6 +1731,19 @@ final class KeyboardBehaviorTests: XCTestCase {
             XCTAssertTrue(otpSlot.isHidden && !otpSlot.isUserInteractionEnabled, "\(context): 候选态下 otpSlot 必须完全隐藏让位")
 
             let scroll = try XCTUnwrap(allViews(keyboard.view).first { $0.accessibilityIdentifier == "candidates.scroll" })
+            XCTAssertFalse(scroll is UIScrollView, "\(context): Layer 1 候选视口不得使用 UIScrollView，彻底免疫 iOS 26 Liquid Glass 顶边模糊口袋")
+            XCTAssertTrue(
+                allViews(header).allSatisfy { !($0 is UIScrollView) },
+                "\(context): Layer 1 KeyboardHeaderBar 内严禁出现任何 UIScrollView"
+            )
+            if #available(iOS 26.0, *) {
+                for sv in allViews(keyboard.view).compactMap({ $0 as? UIScrollView }) {
+                    XCTAssertTrue(sv.topEdgeEffect.isHidden, "\(context): Layer 2 UIScrollView 必须关闭 topEdgeEffect")
+                    XCTAssertTrue(sv.leftEdgeEffect.isHidden, "\(context): Layer 2 UIScrollView 必须关闭 leftEdgeEffect")
+                    XCTAssertTrue(sv.bottomEdgeEffect.isHidden, "\(context): Layer 2 UIScrollView 必须关闭 bottomEdgeEffect")
+                    XCTAssertTrue(sv.rightEdgeEffect.isHidden, "\(context): Layer 2 UIScrollView 必须关闭 rightEdgeEffect")
+                }
+            }
             let first = try button("candidate.0", keyboard)
             XCTAssertFalse(first.isHidden, "\(context): candidate.0 必须可见")
 
@@ -1808,6 +1821,77 @@ final class KeyboardBehaviorTests: XCTestCase {
         t9.overrideUserInterfaceStyle = .dark
         try typeNineKey("64426", t9)
         try assertCandidateUnobstructed(t9, context: "t9-dark-candidates")
+    }
+
+    /// 真实坐标 hitTest 回归：九宫格输入 726（san/ran/pan）时点左栏 `ran`，
+    /// 绝不允许被 KeyboardSurfaceView 过期缓存劫持到隐藏的「，/。」标点键导致误上屏 san，
+    /// 同时验证多字词组 726468（ran + hou → 然后）连续锁音与退格逐级解锁全链路。
+    func testT9SyllableSelectionRealHitTestAndMultiSyllablePhrase() throws {
+        UserDefaults.standard.set("t9", forKey: "keyboard.method")
+        let t9 = fixture()
+        t9.view.layoutIfNeeded()
+
+        // 1) 空闲态先在左栏标点区域做一次真实 hitTest，主动预热 KeyboardSurfaceView 缓存（复现旧版真机触发条件）
+        let surface = try XCTUnwrap(allViews(t9.view).compactMap { $0 as? KeyboardSurfaceView }.first)
+        let commaKey = try button("key.，", t9)
+        let commaCenterInView = commaKey.convert(CGPoint(x: commaKey.bounds.midX, y: commaKey.bounds.midY), to: t9.view)
+        _ = t9.view.hitTest(commaCenterInView, with: nil)
+
+        // 2) 键入 726（san / ran / pan / pao）
+        try typeNineKey("726", t9)
+        t9.view.layoutIfNeeded()
+        XCTAssertTrue(t9.document.text.isEmpty, "输入 726 组合阶段不应有任何误上屏")
+
+        // 中文 T9 候选首屏绝不能出现纯 ASCII 噪声（san / santa / sa）
+        let visibleCands = allViews(t9.view).compactMap { $0 as? CandidateChipButton }
+            .filter { !$0.isHidden }
+            .compactMap { $0.title(for: .normal) }
+        XCTAssertFalse(visibleCands.isEmpty)
+        XCTAssertTrue(visibleCands.allSatisfy { !$0.unicodeScalars.allSatisfy(\.isASCII) },
+                      "中文 T9 候选不得混入纯 ASCII 噪声：\(visibleCands)")
+
+        // 3) 真实坐标命中左栏 `t9.syl.ran`：必须命中 ran 按钮本身，绝不能命中 KeyboardSurfaceView 或隐藏标点键！
+        let ranBtn = try button("t9.syl.ran", t9)
+        let ranCenterInView = ranBtn.convert(CGPoint(x: ranBtn.bounds.midX, y: ranBtn.bounds.midY), to: t9.view)
+        let hitView = t9.view.hitTest(ranCenterInView, with: nil)
+        XCTAssertTrue(hitView === ranBtn, "点击 ran 真实坐标必须命中 t9.syl.ran 本身，而非 \(String(describing: hitView))")
+        XCTAssertFalse(hitView === surface, "KeyboardSurfaceView 绝不能劫持左栏音节触摸")
+
+        // 触发真实命中的按钮：绝不能把 san / 三 误录入，候选应立刻切为 ran 的字，且 markedText 变为 ran
+        (hitView as? UIButton)?.sendActions(for: .touchUpInside)
+        drain(t9)
+        XCTAssertEqual(t9.document.text, "", "点击 ran 筛选音节绝不能触发上屏（旧 bug 会把 san/三 误录）")
+        XCTAssertEqual(t9.document.markedText, "ran", "锁定 ran 后内联拼音应立即切为 ran")
+        let cand0AfterRan = try button("candidate.0", t9).title(for: .normal) ?? ""
+        XCTAssertNotEqual(cand0AfterRan, "三", "锁定 ran 后首选不能仍是 san 的「三」")
+        XCTAssertTrue(["然", "染", "燃", "冉"].contains(cand0AfterRan), "锁定 ran 后首选应为 ran 同音字，实际=\(cand0AfterRan)")
+
+        // 左栏空白区域也必须放行给 UIScrollView（确保音节栏可流畅上下滑动）
+        let sylScroll = try XCTUnwrap(allViews(t9.view).first { $0.accessibilityIdentifier == "t9.syllables" } as? UIScrollView)
+        let scrollEdgePt = sylScroll.convert(CGPoint(x: 2, y: 2), to: t9.view)
+        let scrollHit = t9.view.hitTest(scrollEdgePt, with: nil)
+        XCTAssertTrue(scrollHit === sylScroll || scrollHit?.isDescendant(of: sylScroll) == true,
+                      "左栏滚动容器触摸应由 t9SyllableScroll 原生接管，实际=\(String(describing: scrollHit))")
+
+        // 4) 词组多音节连续锁音：在已锁 ran 基础上继续键入 468（构成 726468 = ranhou）
+        try typeNineKey("468", t9)
+        t9.view.layoutIfNeeded()
+        let locked0 = try button("t9.locked.0", t9)
+        XCTAssertEqual(locked0.title(for: .normal), "ran ×", "多音节词组应展示已锁前缀 ran 胶囊")
+        let houBtn = try button("t9.syl.hou", t9)
+        let houCenter = houBtn.convert(CGPoint(x: houBtn.bounds.midX, y: houBtn.bounds.midY), to: t9.view)
+        let houHit = t9.view.hitTest(houCenter, with: nil)
+        XCTAssertTrue(houHit === houBtn, "第二音节 hou 也必须经真实坐标直达 t9.syl.hou")
+        (houHit as? UIButton)?.sendActions(for: .touchUpInside)
+        drain(t9)
+        XCTAssertEqual(try button("candidate.0", t9).title(for: .normal), "然后", "连续锁定 ran + hou 后首选应为「然后」")
+        XCTAssertEqual(t9.document.text, "", "锁定多音节过程中绝不提前上屏")
+
+        // 5) 退格逐级解锁：第一次退格只解 hou，不删数字 8
+        try tap("key.⌫", t9)
+        XCTAssertEqual(t9.document.text, "")
+        XCTAssertNotNil(allViews(t9.view).first { $0.accessibilityIdentifier == "t9.locked.0" && !$0.isHidden },
+                        "第一次退格应只解锁 hou，保留首音节锁 ran")
     }
 
 }

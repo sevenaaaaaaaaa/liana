@@ -59,8 +59,10 @@ class KeyboardViewController: UIInputViewController {
     private var shiftKeyButtons: [UIButton] = []
     private var lastDictRevision = UserDefaults.standard.integer(forKey: "keyboard.dictRevision")
     private var t9Syllables: [String] = []
+    private var t9LockedSyllables: [String] = []
     private var selectedT9Syllable: String? = nil
     private var renderedT9Syllables: [String] = []
+    private var renderedT9LockedSyllables: [String] = []
     private var renderedSelectedT9Syllable: String? = nil
     private var rawInput = ""
     private var composingText = ""
@@ -521,6 +523,7 @@ class KeyboardViewController: UIInputViewController {
         predictions = update.snapshot.predictions
         learnedCandidates = update.snapshot.learnedWords
         t9Syllables = update.snapshot.t9Syllables
+        t9LockedSyllables = update.snapshot.t9LockedSyllables
         selectedT9Syllable = update.snapshot.selectedT9Syllable
         rawInput = update.snapshot.raw
         candidateRaw = rawInput
@@ -623,6 +626,10 @@ class KeyboardViewController: UIInputViewController {
             if let hw = self.handwritingPanel, !hw.isHidden, hw.superview != nil {
                 let local = self.keyboardArea.convert(point, to: hw)
                 if hw.bounds.contains(local) { return true }
+            }
+            if let syl = self.t9SyllableScroll, !syl.isHidden, syl.superview != nil {
+                let local = self.keyboardArea.convert(point, to: syl)
+                if syl.bounds.contains(local) { return true }
             }
             return false
         }
@@ -987,7 +994,7 @@ class KeyboardViewController: UIInputViewController {
         box.addArrangedSubview(composing)
 
         // 候选网格：可竖向滚动，保证每个候选 ≥ 44pt 热区（不可达区不放高频键）
-        let gridScroll = UIScrollView()
+        let gridScroll = LianaScrollView()
         gridScroll.contentInsetAdjustmentBehavior = .never
         gridScroll.showsVerticalScrollIndicator = false
         gridScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1097,6 +1104,7 @@ class KeyboardViewController: UIInputViewController {
         t9SyllableStack = nil
         t9ResetButton = nil
         renderedT9Syllables = []
+        renderedT9LockedSyllables = []
         renderedSelectedT9Syllable = nil
         wbComposing = nil
         wbGrid = nil
@@ -1617,7 +1625,7 @@ class KeyboardViewController: UIInputViewController {
             head.heightAnchor.constraint(equalToConstant: 44),
         ])
 
-        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = LianaScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.contentInsetAdjustmentBehavior = .never
         panel.addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -1756,7 +1764,7 @@ class KeyboardViewController: UIInputViewController {
             ("数学与箭头", "±×÷≈≠≤≥∞√∑ · ←→↑↓↔⇒⇐⇔°‰ · ①②③④⑤⑥⑦⑧⑨⑩", ["±×÷≈≠≤≥∞√∑", "←→↑↓↔⇒⇐⇔°‰", "①②③④⑤⑥⑦⑧⑨⑩"]),
         ]
 
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(scroll)
@@ -1826,7 +1834,7 @@ class KeyboardViewController: UIInputViewController {
             head.heightAnchor.constraint(equalToConstant: 40),
         ])
 
-        let scroll = UIScrollView(); scroll.contentInsetAdjustmentBehavior = .never; scroll.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(scroll)
+        let scroll = LianaScrollView(); scroll.contentInsetAdjustmentBehavior = .never; scroll.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(scroll)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
@@ -2247,8 +2255,7 @@ class KeyboardViewController: UIInputViewController {
             if shifted && !capsLocked { shifted = false; updateShiftAppearanceInPlace() }
             return
         }
-        rawInput += String(ch)
-        headerBar?.setComposingText(rawInput, isActive: true)
+        // 单一状态真相源：所有 raw / preedit / candidates 一律由 MobileEngine 快照下发，不在主线程乐观改写 rawInput。
         send(.feed(String(ch)))
     }
 
@@ -2258,11 +2265,7 @@ class KeyboardViewController: UIInputViewController {
             return
         }
         if method == .handwriting, !effectiveEnglish, !rawInput.isEmpty { handwritingPanel?.undo(); return }
-        if !rawInput.isEmpty {
-            rawInput.removeLast()
-            // 九宫格的 raw 是数字串，不能回填到顶栏；等引擎的拼音 preedit。
-            if method != .t9 { headerBar?.setComposingText(rawInput, isActive: !rawInput.isEmpty) }
-        }
+        // 不在主线程乐观 rawInput.removeLast()：T9 有音节锁时退格只解锁不删数字，统一以引擎快照为准。
         send(.backspace)
     }
 
@@ -2377,19 +2380,48 @@ class KeyboardViewController: UIInputViewController {
 
     private func renderT9LeftRail() {
         guard let punctRail = t9PunctuationRail, let sylScroll = t9SyllableScroll, let sylStack = t9SyllableStack else { return }
-        let showSyllables = method == .t9 && !english && page == .letters && !rawInput.isEmpty && !t9Syllables.isEmpty
+        let showSyllables = method == .t9 && !english && page == .letters && !rawInput.isEmpty && (!t9Syllables.isEmpty || !t9LockedSyllables.isEmpty)
+        let visibilityChanged = (punctRail.isHidden != showSyllables) || (sylScroll.isHidden != !showSyllables)
         if punctRail.isHidden != showSyllables { punctRail.isHidden = showSyllables }
         if sylScroll.isHidden != !showSyllables { sylScroll.isHidden = !showSyllables }
+        if visibilityChanged {
+            // 显隐切换后立即失效 KeyboardSurfaceView 按键矩形缓存，杜绝隐藏标点键幽灵命中。
+            keyboardArea?.invalidateKeyRectCache()
+        }
         if let reset = t9ResetButton {
             reset.isEnabled = !rawInput.isEmpty
         }
         guard showSyllables else { return }
-        guard renderedT9Syllables != t9Syllables || renderedSelectedT9Syllable != selectedT9Syllable else { return }
+        guard renderedT9Syllables != t9Syllables
+            || renderedT9LockedSyllables != t9LockedSyllables
+            || renderedSelectedT9Syllable != selectedT9Syllable else { return }
         renderedT9Syllables = t9Syllables
+        renderedT9LockedSyllables = t9LockedSyllables
         renderedSelectedT9Syllable = selectedT9Syllable
+        sylScroll.setContentOffset(.zero, animated: false)
         for view in sylStack.arrangedSubviews {
             sylStack.removeArrangedSubview(view)
             view.removeFromSuperview()
+        }
+        // 多音节词组已锁定的前缀音节胶囊（例如 `726468` 已锁 `ran` 且剩余 `468`）：点按可逐级回退解锁
+        let lockedPrefixCount = (selectedT9Syllable == nil) ? t9LockedSyllables.count : max(0, t9LockedSyllables.count - 1)
+        if lockedPrefixCount > 0 {
+            for idx in 0..<lockedPrefixCount {
+                let locked = t9LockedSyllables[idx]
+                let chip = LianaPressButton(frame: .zero)
+                chip.surface = .primary
+                chip.rounded = 6
+                chip.setTitle(locked + " ×", for: .normal)
+                chip.titleLabel?.font = LianaPalette.font(13, weight: .semibold, maximum: 16)
+                chip.accessibilityIdentifier = "t9.locked.\(idx)"
+                chip.accessibilityLabel = "取消锁定拼音 " + locked
+                chip.heightAnchor.constraint(equalToConstant: 32).isActive = true
+                chip.addAction(UIAction { [weak self] _ in
+                    if self?.hapticsEnabled == true { self?.hapticLight.impactOccurred(intensity: 0.35) }
+                    self?.send(.popT9Syllable(idx))
+                }, for: .touchUpInside)
+                sylStack.addArrangedSubview(chip)
+            }
         }
         for syl in t9Syllables {
             let b = LianaPressButton(frame: .zero)
@@ -2470,7 +2502,7 @@ class KeyboardViewController: UIInputViewController {
         collapseBtn.addAction(UIAction { [weak self] _ in self?.closeExpandedCandidates(animated: true) }, for: .touchUpInside)
         headerBar.addSubview(collapseBtn)
 
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.tag = 0xE102
         scroll.showsVerticalScrollIndicator = true
         scroll.contentInsetAdjustmentBehavior = .never
@@ -3027,7 +3059,7 @@ extension KeyboardViewController {
         t9PunctuationRail = punctRail
 
         // 输入态：竖向可滚动拼音选音轨（ni / mi / o / n / m）
-        let sylScroll = UIScrollView()
+        let sylScroll = LianaScrollView()
         sylScroll.isHidden = true
         sylScroll.showsVerticalScrollIndicator = false
         sylScroll.contentInsetAdjustmentBehavior = .never

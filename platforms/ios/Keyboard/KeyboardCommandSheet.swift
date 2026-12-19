@@ -79,7 +79,7 @@ final class KeyboardCommandSheet: UIView {
     }
 
     private func buildBody() {
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.showsVerticalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         list.translatesAutoresizingMaskIntoConstraints = false

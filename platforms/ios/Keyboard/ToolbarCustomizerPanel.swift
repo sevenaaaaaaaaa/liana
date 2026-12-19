@@ -13,7 +13,7 @@ final class ToolbarCustomizerPanel: UIView {
     private let titleLabel = UILabel()
     private let pinnedStrip = UIView()
     private let emptyHint = UILabel()
-    private let poolScroll = UIScrollView()
+    private let poolScroll = LianaScrollView()
     private let poolStack = UIStackView()
 
     private var pinnedChips: [UIButton] = []

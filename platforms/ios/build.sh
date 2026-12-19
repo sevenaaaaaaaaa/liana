@@ -21,7 +21,7 @@ DICT_BUILD="$HERE/build/dict"
 mkdir -p "$DICT_BUILD"
 rm -f "$DICT_BUILD/mobile-core.tsv" "$DICT_BUILD/mobile-full.tsv" "$DICT_BUILD/packs"
 ln -s "$ROOT/crates/dict/data/packs" "$DICT_BUILD/packs"
-CORE_LIMIT="${LIANA_IOS_CORE_LIMIT:-180000}"
+CORE_LIMIT="${LIANA_IOS_CORE_LIMIT:-220000}"
 # 口语补缺包（脚趾头/牛唇不对马嘴等 9 词）先于 --limit 截断落位进 core 档
 python3 "$ROOT/tools/build_ios_dict.py" "$ROOT/crates/dict/data/base-large.tsv" \
     "$DICT_BUILD/mobile-core.tsv" --limit "$CORE_LIMIT" \
@@ -39,11 +39,15 @@ cp -f "$ROOT/crates/dict/data/packs/optional/people.tsv" "$HERE/Resources/DictPa
 cp -f "$ROOT/crates/dict/data/packs/optional/poem.tsv" "$HERE/Resources/DictPacks/poetry.tsv"
 cp -f "$ROOT/crates/dict/data/packs/optional/animal.tsv" "$HERE/Resources/DictPacks/animals.tsv"
 # 整句搭配模型必须与 base.ifd 同目录（内核按 base.ifd 旁边的 base.lm 加载）。
-# 17MB / 450 万条这一档：完整 42MB 在键盘扩展的内存预算里风险太大，
-# 实测这一档把 iOS 整句 Top-1 从 45.0% 提到 50.0%（完整档 61.7%）。
-if [[ -f "$HERE/Vendor/LM/base.lm" ]]; then
+# `Collocations::from_file` 在 64 位 iOS 上采用只读零拷贝 mmap（不占键盘扩展脏内存峰值，堆仅 ~200KB），
+# 因此可直接随包分发桌面完整 40MB / 1100 万条档（liana-seed 整句 Top-1 从 64.2% 提到 69.2%），
+# 缺失时再回退到剪枝档 Vendor/LM/base.lm。
+if [[ -f "$ROOT/crates/dict/data/lm/base.lm" ]]; then
+    cp "$ROOT/crates/dict/data/lm/base.lm" "$HERE/Resources/base.lm"
+    echo "    搭配模型已就位（全量 mmap 档 $(du -h "$HERE/Resources/base.lm" | cut -f1)）"
+elif [[ -f "$HERE/Vendor/LM/base.lm" ]]; then
     cp "$HERE/Vendor/LM/base.lm" "$HERE/Resources/base.lm"
-    echo "    搭配模型已就位（$(du -h "$HERE/Resources/base.lm" | cut -f1)）"
+    echo "    搭配模型已就位（剪枝档 $(du -h "$HERE/Resources/base.lm" | cut -f1)）"
 fi
 
 python3 "$ROOT/tools/build_ios_dict.py" "$ROOT/crates/dict/data/base-large.tsv" \

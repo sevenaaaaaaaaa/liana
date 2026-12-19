@@ -67,7 +67,7 @@ final class PasswordPanelView: UIView {
         statusLabel.textColor = LianaPalette.muted
         statusLabel.numberOfLines = 2
 
-        let scroll = UIScrollView()
+        let scroll = LianaScrollView()
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.showsVerticalScrollIndicator = false
         scroll.translatesAutoresizingMaskIntoConstraints = false

@@ -59,6 +59,7 @@ final class MobileEngine {
         case predictionsEnabled(Bool)
         case reloadDictionaries(URL?)
         case filterT9Syllable(String?)
+        case popT9Syllable(Int)
         case mode(String), traditional(Bool), save, importWords([MobileWord])
         case forget(String), resetLearning
         case glide([CGPoint], [String: CGPoint], Bool)
@@ -71,6 +72,7 @@ final class MobileEngine {
         var predictions: [String] = []
         var learnedWords: Set<String> = []
         var t9Syllables: [String] = []
+        var t9LockedSyllables: [String] = []
         var selectedT9Syllable: String? = nil
         var message: String?
     }
@@ -93,11 +95,17 @@ final class MobileEngine {
         let timestamp: TimeInterval
     }
     private var recentCommit: RecentCommit?
-    /// 合并后的候选：来源不同但统一带「学习次数」用于分层排序。
+    /// 合并后的候选：来源不同但统一带「学习次数」与「消耗原始字符/数字数（用于部分上屏留尾）」。
     private struct MergedCandidate {
         let text: String
         let core: Int?
         let learned: Int
+        let consumed: Int
+    }
+    private struct Choice {
+        let text: String
+        let core: Int?
+        let consumed: Int
     }
     var onUpdate: ((Update) -> Void)?
     /// 会话工厂。测试注入空实现即可模拟「设备上随包词典加载失败」的受限环境，
@@ -111,9 +119,10 @@ final class MobileEngine {
     private var mode = "pinyin"
     private var traditional = false
     private var raw = ""
-    private var t9SyllableFilter: String?
+    /// 九宫格多音节连续锁定栈（例如输入 `726468` 可先锁 `ran`，再锁 `hou`）。
+    private var t9LockedSyllables: [String] = []
     private var externalComposition = false
-    private var choices: [(text: String, core: Int?)] = []
+    private var choices: [Choice] = []
     private var decoded = Snapshot()
     private var handwriting: HandwritingRecognizer?
     /// 表情拼音搜索的会话（内核 emoji 解码器：141 表情带拼音别名）。
@@ -173,7 +182,7 @@ final class MobileEngine {
                     committed = commitAll()
                     save()
                     if let session { liana_free(session) }; session = nil
-                    mode = value; raw = ""; t9SyllableFilter = nil; choices = []; handwriting = nil
+                    mode = value; raw = ""; t9LockedSyllables = []; choices = []; handwriting = nil
                     if !["wubi", "handwriting"].contains(mode) { createSession(sessionMode: mode == "t9" ? "pinyin" : mode) }
                 case .feed(let text):
                     recentCommit = nil
@@ -192,7 +201,7 @@ final class MobileEngine {
                 case .backspace:
                     activePredictions = []
                     if externalComposition { raw = ""; choices = []; externalComposition = false; recentCommit = nil }
-                    else if mode == "t9", t9SyllableFilter != nil { t9SyllableFilter = nil }
+                    else if mode == "t9", !t9LockedSyllables.isEmpty { t9LockedSyllables.removeLast() }
                     else if raw.isEmpty {
                         if let undo = recentCommit,
                            undo.mode == mode,
@@ -222,19 +231,20 @@ final class MobileEngine {
                 case .space:
                     if !choices.isEmpty { committed = select(0) }
                     else if !raw.isEmpty { committed = commitAll() }
-                    else { committed = " "; recentCommit = nil }
+                    else { committed = " "; recentCommit = nil; if let session { liana_reset_context(session) } }
                     if !priorRaw.isEmpty, committed.count >= 2, raw.isEmpty {
                         recentCommit = RecentCommit(raw: priorRaw, committed: committed, mode: mode, document: document, timestamp: clock())
                     }
                 case .enter:
                     committed = raw.isEmpty && choices.isEmpty ? "\n" : commitAll()
+                    if let session { liana_reset_context(session) }
                     if !priorRaw.isEmpty, committed.count >= 2, raw.isEmpty {
                         recentCommit = RecentCommit(raw: priorRaw, committed: committed, mode: mode, document: document, timestamp: clock())
                     } else if priorRaw.isEmpty {
                         recentCommit = nil
                     }
-                case .literal(let text): recentCommit = nil; activePredictions = []; committed = commitAll() + text
-                case .clear: recentCommit = nil; activePredictions = []; raw = ""; t9SyllableFilter = nil; choices = []; externalComposition = false; lastCommittedTail = ""; if let session { liana_clear(session) }
+                case .literal(let text): recentCommit = nil; activePredictions = []; committed = commitAll() + text; if let session { liana_reset_context(session) }
+                case .clear: recentCommit = nil; activePredictions = []; raw = ""; t9LockedSyllables = []; choices = []; externalComposition = false; lastCommittedTail = ""; if let session { liana_clear(session); liana_reset_context(session) }
                 case .selectPrediction(let text):
                     recentCommit = nil
                     if !text.isEmpty {
@@ -260,17 +270,37 @@ final class MobileEngine {
                 case .filterT9Syllable(let syllable):
                     if mode == "t9", let syllable, !syllable.isEmpty {
                         let normalized = syllable.lowercased()
-                        let digits = PinyinSyllables.t9Digits(of: normalized)
-                        if !digits.isEmpty, raw.hasPrefix(digits) {
-                            t9SyllableFilter = (t9SyllableFilter == normalized) ? nil : normalized
+                        pruneT9LockedSyllables()
+                        let lockedDigits = t9LockedDigits()
+                        let remDigits = String(raw.dropFirst(lockedDigits.count))
+                        if remDigits.isEmpty, let lastLocked = t9LockedSyllables.last {
+                            // 全串已被锁定时：再点同一个音节解锁，点同数字的其他音节（如 ran → pan）原地切换
+                            if lastLocked == normalized {
+                                t9LockedSyllables.removeLast()
+                            } else {
+                                let lastDigits = PinyinSyllables.t9Digits(of: lastLocked)
+                                let newDigits = PinyinSyllables.t9Digits(of: normalized)
+                                if !newDigits.isEmpty, newDigits == lastDigits {
+                                    t9LockedSyllables[t9LockedSyllables.count - 1] = normalized
+                                }
+                            }
+                        } else {
+                            let digits = PinyinSyllables.t9Digits(of: normalized)
+                            if !digits.isEmpty, remDigits.hasPrefix(digits) {
+                                t9LockedSyllables.append(normalized)
+                            }
                         }
-                    } else {
-                        t9SyllableFilter = nil
+                    } else if !t9LockedSyllables.isEmpty {
+                        t9LockedSyllables.removeLast()
+                    }
+                case .popT9Syllable(let index):
+                    if mode == "t9", index >= 0, index < t9LockedSyllables.count {
+                        t9LockedSyllables = Array(t9LockedSyllables.prefix(index))
                     }
                 case .select(let index, let expected, let text):
                     if externalComposition, raw == expected {
                         committed = text; database().learn(text, raw: raw); learnedCache = nil
-                        raw = ""; t9SyllableFilter = nil; choices = []; externalComposition = false
+                        raw = ""; t9LockedSyllables = []; choices = []; externalComposition = false
                         if let session { _ = liana_record_commit(session, text); liana_clear(session) }
                     } else if raw == expected, choices.indices.contains(index), choices[index].text == text { committed = select(index) }
                     else if raw.hasPrefix(expected), !expected.isEmpty {
@@ -284,7 +314,7 @@ final class MobileEngine {
                             composerCache?.invalidateCache()
                             if let session { _ = liana_record_commit(session, text); liana_clear(session) }
                             raw = suffix
-                            t9SyllableFilter = nil
+                            t9LockedSyllables = []
                             choices = []
                         } else if let session {
                             liana_clear(session)
@@ -324,12 +354,12 @@ final class MobileEngine {
                     let matches = GlideDecoder.decode(points: points, centers: centers, lexicon: database(), english: english)
                     raw = "滑动"
                     externalComposition = true
-                    choices = matches.map { ($0.word, nil) }
+                    choices = matches.map { Choice(text: $0.word, core: nil, consumed: 0) }
                 case .handwriting(let strokes):
                     if strokes.isEmpty { raw = ""; choices = [] }
                     else {
                         if handwriting == nil { handwriting = HandwritingRecognizer(bundle: bundle) }
-                        choices = (handwriting?.recognize(strokes) ?? []).map { ($0, nil) }
+                        choices = (handwriting?.recognize(strokes) ?? []).map { Choice(text: $0, core: nil, consumed: 0) }
                         raw = "手写"
                         if choices.isEmpty { message = "未识别出文字，请重新书写" }
                     }
@@ -451,11 +481,11 @@ final class MobileEngine {
         var sessionChoices: [(text: String, core: Int?)] = []
         var t9ReadingHints: String?
         var t9Syllables: [String] = []
-        if mode == "t9", let filter = t9SyllableFilter {
-            let digits = PinyinSyllables.t9Digits(of: filter)
-            if digits.isEmpty || !raw.hasPrefix(digits) { t9SyllableFilter = nil }
-        } else if mode != "t9" {
-            t9SyllableFilter = nil
+        var activeSelectedT9Syllable: String? = nil
+        if mode == "t9" {
+            pruneT9LockedSyllables()
+        } else {
+            t9LockedSyllables = []
         }
         // t9 的 Rust 会话只是 LM 查询的临时工（下面 T9 分支手动喂码、用完即清），
         // 输入权威始终是本地 raw（数字串）。不能让空会话返回的 raw="" 覆盖它——
@@ -476,12 +506,15 @@ final class MobileEngine {
         let pinyin = fullPinyin(for: raw, preedit: preedit)
         var merged: [MergedCandidate] = []
         var seen = Set<String>()
-        func add(_ text: String, _ core: Int?, learned: Int = 0) {
+        func add(_ text: String, _ core: Int?, learned: Int = 0, consumed: Int = 0) {
             // 中英混排的拼接候选（「看1080P」「2K一」）来自英数词条的前缀补全，
             // 不是用户要打的句子，不展示。
             guard !text.isEmpty, !seen.contains(text), !CandidateNoiseFilter.isMixedScript(text) else { return }
+            // 中文九宫格绝不让纯 ASCII 英文词（如 santa / sa / san）或日韩假名/谚文噪声污染中文候选首屏。
+            if mode == "t9", Self.isT9ChineseNoise(text) { return }
             seen.insert(text)
-            merged.append(MergedCandidate(text: text, core: core, learned: learned))
+            let effectiveConsumed = consumed > 0 ? min(consumed, raw.count) : raw.count
+            merged.append(MergedCandidate(text: text, core: core, learned: learned, consumed: effectiveConsumed))
         }
         // 1) 用户教过的：快捷词 + 学习过的整串（最高优先——「越用越好用」的主体）。
         if !raw.isEmpty {
@@ -530,74 +563,36 @@ final class MobileEngine {
                     T9Disambiguator.Word(text: $0.word, reading: $0.code, frequency: $0.frequency, learned: $0.learned)
                 }
                 let t9TopPaths = composer().compositionsTopK(raw, kind: "t9", k: 3)
-                var preferredFirsts: [String] = []
-                for group in T9Disambiguator.groups(of: t9Words).prefix(6) {
-                    if let first = PinyinSyllables.split(group.reading, extra: syllableTable())?.first {
-                        preferredFirsts.append(first)
-                    } else if PinyinSyllables.all.contains(group.reading) {
-                        preferredFirsts.append(group.reading)
-                    }
-                }
-                for path in t9TopPaths {
-                    if let firstCode = path.first?.bestCode {
-                        if let first = PinyinSyllables.split(firstCode, extra: syllableTable())?.first {
-                            preferredFirsts.append(first)
-                        } else if PinyinSyllables.all.contains(firstCode) {
-                            preferredFirsts.append(firstCode)
-                        }
-                    }
-                }
-                t9Syllables = PinyinSyllables.t9PrefixSyllables(for: raw, preferred: preferredFirsts, limit: 8)
+                let lockedPrefix = t9LockedSyllables.joined()
+                let lockedDigits = t9LockedDigits()
+                let remDigits = String(raw.dropFirst(lockedDigits.count))
 
-                if let filter = t9SyllableFilter {
-                    let filterDigits = PinyinSyllables.t9Digits(of: filter)
-                    let remDigits = String(raw.dropFirst(filterDigits.count))
-                    if remDigits.isEmpty {
-                        for word in database().exactRankedWithCode(filter, kind: "pinyin", limit: Self.candidateLimit) {
-                            add(word.word, nil, learned: word.learned)
+                func preferredPrefixSyllables(for digits: String, words: [T9Disambiguator.Word], paths: [[MobilePhraseComposer.Segment]]) -> [String] {
+                    var preferredFirsts: [String] = []
+                    for group in T9Disambiguator.groups(of: words).prefix(6) {
+                        if let first = PinyinSyllables.split(group.reading, extra: syllableTable())?.first {
+                            preferredFirsts.append(first)
+                        } else if PinyinSyllables.all.contains(group.reading) {
+                            preferredFirsts.append(group.reading)
                         }
-                        for word in t9Words where word.reading == filter {
-                            add(word.text, nil, learned: word.learned)
-                        }
-                        t9ReadingHints = filter
-                    } else {
-                        let filteredExact = t9Words.filter { $0.reading.hasPrefix(filter) }
-                        for word in T9Disambiguator.interleaved(words: filteredExact) {
-                            add(word.text, nil, learned: word.learned)
-                        }
-                        if let session {
-                            var lmCandidates: [String] = []
-                            for path in composer().compositionsTopK(remDigits, kind: "t9", k: 2) {
-                                let code = filter + path.map(\.bestCode).joined()
-                                guard !code.isEmpty else { continue }
-                                _ = liana_clear(session)
-                                for character in code { _ = liana_feed(session, String(character)) }
-                                if let pointer = liana_composition_json(session) {
-                                    let data = Data(String(cString: pointer).utf8)
-                                    liana_free_string(pointer)
-                                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                                       let items = object["candidates"] as? [[String: Any]] {
-                                        for item in items.prefix(12) {
-                                            if let text = item["text"] as? String { lmCandidates.append(text) }
-                                        }
-                                    }
-                                }
-                                if lmCandidates.count >= 24 { break }
-                            }
-                            _ = liana_clear(session)
-                            for text in lmCandidates { add(text, nil) }
-                        }
-                        for word in database().exactRankedWithCode(filter, kind: "pinyin", limit: 24) {
-                            add(word.word, nil, learned: word.learned)
-                        }
-                        let remReading = composer().reading(remDigits, kind: "t9") ?? ""
-                        t9ReadingHints = remReading.isEmpty ? filter : "\(filter) \(remReading)"
                     }
-                } else {
-                    // LM 增强：把前 2 个读音序列喂给 pinyin 会话（桌面同款搭配模型），
-                    // 会话排好的组合（含成语/俗语）置前——T9 不再是没有语言模型的二等公民。
+                    for path in paths {
+                        if let firstCode = path.first?.bestCode {
+                            if let first = PinyinSyllables.split(firstCode, extra: syllableTable())?.first {
+                                preferredFirsts.append(first)
+                            } else if PinyinSyllables.all.contains(firstCode) {
+                                preferredFirsts.append(firstCode)
+                            }
+                        }
+                    }
+                    return PinyinSyllables.t9PrefixSyllables(for: digits, preferred: preferredFirsts, limit: 8)
+                }
+
+                if t9LockedSyllables.isEmpty {
+                    // 未锁音节：展示首音节全部可选拼音，并做多读音轮询交错
+                    t9Syllables = preferredPrefixSyllables(for: raw, words: t9Words, paths: t9TopPaths)
                     if let session {
-                        var lmCandidates: [String] = []
+                        var lmCandidates: [(text: String, consumed: Int)] = []
                         for path in t9TopPaths.prefix(2) {
                             let code = path.map(\.bestCode).joined()
                             guard !code.isEmpty else { continue }
@@ -609,27 +604,26 @@ final class MobileEngine {
                                 if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                                    let items = object["candidates"] as? [[String: Any]] {
                                     for item in items.prefix(12) {
-                                        if let text = item["text"] as? String { lmCandidates.append(text) }
+                                        if let text = item["text"] as? String {
+                                            let consumedLetters = item["consumed"] as? Int ?? code.count
+                                            let consumedDigits = max(1, min(raw.count, PinyinSyllables.t9Digits(of: String(code.prefix(consumedLetters))).count))
+                                            lmCandidates.append((text, consumedDigits))
+                                        }
                                     }
                                 }
                             }
                             if lmCandidates.count >= 24 { break }
                         }
                         _ = liana_clear(session)
-                        for text in lmCandidates { add(text, nil) }
+                        for item in lmCandidates { add(item.text, nil, consumed: item.consumed) }
                     }
-                    // 多读音消歧：94264 = xiang / zhang，同码词按读音分组轮询交错，
-                    // 每个可能的读音都进候选第一屏——以前高频单族读音会把另一族挤下候选栏，
-                    // 用户完全没有换读音的办法。
                     for word in T9Disambiguator.interleaved(words: t9Words) {
-                        add(word.text, nil, learned: word.learned)
+                        add(word.text, nil, learned: word.learned, consumed: raw.count)
                     }
                     t9ReadingHints = T9Disambiguator.readingHints(of: t9Words)
                     for word in database().learnedWords(code: raw, limit: Self.candidateLimit) {
-                        add(word, nil, learned: 1)
+                        add(word, nil, learned: 1, consumed: raw.count)
                     }
-                    // 相邻换位（1-swap，如 64246 → 64426）与漏按/多按容错：
-                    // 只在整串一个候选都没有时启用；同长度换位优先于补位，补位优先于删位。
                     if merged.isEmpty {
                         var fuzzy: [(word: String, frequency: Int, learned: Int)] = []
                         var fuzzySeen = Set<String>()
@@ -644,8 +638,101 @@ final class MobileEngine {
                         let ranked = fuzzy.sorted {
                             $0.learned != $1.learned ? $0.learned > $1.learned : $0.frequency > $1.frequency
                         }
-                        for word in ranked.prefix(6) { add(word.word, nil, learned: word.learned) }
+                        for word in ranked.prefix(6) { add(word.word, nil, learned: word.learned, consumed: raw.count) }
                     }
+                } else if remDigits.isEmpty {
+                    // 全串均已被音节栈锁定（例如 `726` 锁 `["ran"]`，或 `726468` 锁 `["ran","hou"]`）：
+                    // 左栏展示最后一个音节的同码兄弟列表（高亮当前锁定项，支持 1 键切 ran → pan 或再点解锁）
+                    let lastLocked = t9LockedSyllables.last!
+                    let lastDigits = PinyinSyllables.t9Digits(of: lastLocked)
+                    activeSelectedT9Syllable = lastLocked
+                    let siblingWords = database().exactRankedWithCode(lastDigits, kind: "t9", limit: 32).map {
+                        T9Disambiguator.Word(text: $0.word, reading: $0.code, frequency: $0.frequency, learned: $0.learned)
+                    }
+                    var sibs = preferredPrefixSyllables(for: lastDigits, words: siblingWords, paths: [])
+                    if !sibs.contains(lastLocked) { sibs.insert(lastLocked, at: 0) }
+                    t9Syllables = sibs
+
+                    // 先查完整 23.6 万词库精确命中（含频率与个人学习），再由 Rust 会话补充长句搭配，避免跨语种噪声压过常用中文词
+                    for word in database().exactRankedWithCode(lockedPrefix, kind: "pinyin", limit: Self.candidateLimit) {
+                        add(word.word, nil, learned: word.learned, consumed: raw.count)
+                    }
+                    for word in t9Words where word.reading == lockedPrefix {
+                        add(word.text, nil, learned: word.learned, consumed: raw.count)
+                    }
+                    if let session, t9LockedSyllables.count > 1 {
+                        _ = liana_clear(session)
+                        for character in lockedPrefix { _ = liana_feed(session, String(character)) }
+                        if let pointer = liana_composition_json(session) {
+                            let data = Data(String(cString: pointer).utf8)
+                            liana_free_string(pointer)
+                            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                               let items = object["candidates"] as? [[String: Any]] {
+                                for item in items.prefix(16) {
+                                    if let text = item["text"] as? String {
+                                        let consumedLetters = item["consumed"] as? Int ?? lockedPrefix.count
+                                        let consumedDigits = max(1, min(raw.count, PinyinSyllables.t9Digits(of: String(lockedPrefix.prefix(consumedLetters))).count))
+                                        add(text, nil, consumed: consumedDigits)
+                                    }
+                                }
+                            }
+                        }
+                        _ = liana_clear(session)
+                    }
+                    // 多音节锁定时补充首音节单字，允许按字分步上屏而不吞尾
+                    if t9LockedSyllables.count > 1, let firstSyl = t9LockedSyllables.first {
+                        let firstLen = PinyinSyllables.t9Digits(of: firstSyl).count
+                        for word in database().exactRankedWithCode(firstSyl, kind: "pinyin", limit: 18) {
+                            add(word.word, nil, learned: word.learned, consumed: firstLen)
+                        }
+                    }
+                    t9ReadingHints = t9LockedSyllables.joined(separator: " ")
+                } else {
+                    // 部分音节已锁定，仍有剩余数字（例如 `726468` 已锁 `["ran"]`，剩余 `468`）：
+                    // 左栏自动推进展示剩余数字的可选音节（`hou / gou ...`），支持词组逐音节连续锁定！
+                    let remWords = database().exactRankedWithCode(remDigits, kind: "t9", limit: 32).map {
+                        T9Disambiguator.Word(text: $0.word, reading: $0.code, frequency: $0.frequency, learned: $0.learned)
+                    }
+                    let remPaths = composer().compositionsTopK(remDigits, kind: "t9", k: 3)
+                    t9Syllables = preferredPrefixSyllables(for: remDigits, words: remWords, paths: remPaths)
+
+                    let filteredExact = t9Words.filter { $0.reading.hasPrefix(lockedPrefix) }
+                    for word in T9Disambiguator.interleaved(words: filteredExact) {
+                        add(word.text, nil, learned: word.learned, consumed: raw.count)
+                    }
+                    if let session {
+                        var lmCandidates: [(text: String, consumed: Int)] = []
+                        for path in remPaths.prefix(2) {
+                            let code = lockedPrefix + path.map(\.bestCode).joined()
+                            guard !code.isEmpty else { continue }
+                            _ = liana_clear(session)
+                            for character in code { _ = liana_feed(session, String(character)) }
+                            if let pointer = liana_composition_json(session) {
+                                let data = Data(String(cString: pointer).utf8)
+                                liana_free_string(pointer)
+                                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                   let items = object["candidates"] as? [[String: Any]] {
+                                    for item in items.prefix(12) {
+                                        if let text = item["text"] as? String {
+                                            let consumedLetters = item["consumed"] as? Int ?? code.count
+                                            let consumedDigits = max(1, min(raw.count, PinyinSyllables.t9Digits(of: String(code.prefix(consumedLetters))).count))
+                                            lmCandidates.append((text, consumedDigits))
+                                        }
+                                    }
+                                }
+                            }
+                            if lmCandidates.count >= 24 { break }
+                        }
+                        _ = liana_clear(session)
+                        for item in lmCandidates { add(item.text, nil, consumed: item.consumed) }
+                    }
+                    // 已锁前缀的精确词/单字，只消费已锁位数（保留剩余数字继续组词！）
+                    for word in database().exactRankedWithCode(lockedPrefix, kind: "pinyin", limit: 24) {
+                        add(word.word, nil, learned: word.learned, consumed: lockedDigits.count)
+                    }
+                    let remReading = composer().reading(remDigits, kind: "t9") ?? ""
+                    let prefixDisplay = t9LockedSyllables.joined(separator: " ")
+                    t9ReadingHints = remReading.isEmpty ? prefixDisplay : "\(prefixDisplay) \(remReading)"
                 }
             default:
                 break
@@ -654,8 +741,8 @@ final class MobileEngine {
         // 4) 分段组合：优先级低于会话；限 8 条——留出位置给「首音节的字」，
         //    词组里没有想要的字时（libu → 没有李/理/里），先选首字再打下一个音节。
         if merged.count < Self.candidateLimit, !raw.isEmpty {
-            if mode == "t9", t9SyllableFilter == nil {
-                for text in composer().candidates(raw, kind: "t9", limit: 8) { add(text, nil) }
+            if mode == "t9", t9LockedSyllables.isEmpty {
+                for text in composer().candidates(raw, kind: "t9", limit: 8) { add(text, nil, consumed: raw.count) }
             } else if ["pinyin", "flypy", "mspy", "zrm"].contains(mode), !pinyin.isEmpty {
                 for text in composer().candidates(pinyin, kind: "pinyin", limit: 8) { add(text, nil) }
             }
@@ -663,17 +750,18 @@ final class MobileEngine {
         // 5) 兜底：任何合法拼音都要有候选（逐音节取单字）；并把首音节的字放进
         //    候选（libu → 李/理/里…），多音节输入永远可以按字选。
         if !raw.isEmpty, ["pinyin", "t9", "flypy", "mspy", "zrm"].contains(mode) {
-            if merged.isEmpty, let fallback = syllableFallback(pinyin: pinyin, raw: raw) { add(fallback, nil) }
+            if merged.isEmpty, let fallback = syllableFallback(pinyin: pinyin, raw: raw) { add(fallback, nil, consumed: raw.count) }
             if merged.count < Self.candidateLimit {
                 let firstSyllable: String?
                 if mode == "t9" {
-                    firstSyllable = t9SyllableFilter ?? composer().segments(raw, kind: "t9")?.first?.bestCode
+                    firstSyllable = t9LockedSyllables.first ?? composer().segments(raw, kind: "t9")?.first?.bestCode
                 } else {
                     firstSyllable = PinyinSyllables.split(pinyin, extra: syllableTable())?.first
                 }
                 if let first = firstSyllable {
+                    let firstConsumed = (mode == "t9") ? PinyinSyllables.t9Digits(of: first).count : raw.count
                     for word in database().exactRankedWithCode(first, kind: "pinyin", limit: 30) {
-                        add(word.word, nil)
+                        add(word.word, nil, consumed: firstConsumed)
                     }
                 }
             }
@@ -723,7 +811,7 @@ final class MobileEngine {
                 }
             }
         }
-        choices = Array(merged.prefix(Self.candidateLimit)).map { ($0.text, $0.core) }
+        choices = Array(merged.prefix(Self.candidateLimit)).map { Choice(text: $0.text, core: $0.core, consumed: $0.consumed) }
         if mode == "t9" {
             // 九宫格内部缓冲是数字串，顶栏展示可读拼音；多读音时列出全部候选读音
             // （xiang · zhang），明确告诉用户「这些读音都在候选里」。
@@ -736,8 +824,48 @@ final class MobileEngine {
             candidates: candidateTexts,
             learnedWords: learnedCandidates(for: candidateTexts),
             t9Syllables: t9Syllables,
-            selectedT9Syllable: t9SyllableFilter
+            t9LockedSyllables: t9LockedSyllables,
+            selectedT9Syllable: activeSelectedT9Syllable
         )
+    }
+
+    private func t9LockedDigits() -> String {
+        t9LockedSyllables.map { PinyinSyllables.t9Digits(of: $0) }.joined()
+    }
+
+    private func pruneT9LockedSyllables() {
+        while !t9LockedSyllables.isEmpty {
+            let digits = t9LockedDigits()
+            if !digits.isEmpty && raw.hasPrefix(digits) { break }
+            t9LockedSyllables.removeLast()
+        }
+    }
+
+    private func consumeT9LockedPrefix(digitsCount: Int) {
+        var remaining = digitsCount
+        while remaining > 0, let first = t9LockedSyllables.first {
+            let len = PinyinSyllables.t9Digits(of: first).count
+            if len <= remaining {
+                t9LockedSyllables.removeFirst()
+                remaining -= len
+            } else {
+                t9LockedSyllables.removeAll()
+                break
+            }
+        }
+    }
+
+    /// 判断候选是否为中文九宫格噪声（纯 ASCII 英文/裸拼音，或日文假名/韩文谚文跨语种回退）。
+    private static func isT9ChineseNoise(_ text: String) -> Bool {
+        guard !text.isEmpty else { return true }
+        if text.unicodeScalars.allSatisfy({ $0.isASCII }) { return true }
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x3040...0x30FF).contains(v) || (0xAC00...0xD7AF).contains(v) {
+                return true
+            }
+        }
+        return false
     }
 
     /// 最近上屏内容的尾部（最多 4 个字）。
@@ -860,15 +988,26 @@ final class MobileEngine {
             refresh()
             return text
         }
-        database().learn(choice.text, raw: raw)
+        let consumed = choice.consumed > 0 ? min(choice.consumed, raw.count) : raw.count
+        let consumedRaw = String(raw.prefix(consumed))
+        database().learn(choice.text, raw: consumedRaw.isEmpty ? raw : consumedRaw)
         learnedCache = nil
         composerCache?.invalidateCache()
         if let session { _ = liana_record_commit(session, choice.text); liana_clear(session) }
-        raw = ""; t9SyllableFilter = nil; choices = []; externalComposition = false
+        if mode == "t9", consumed > 0, consumed < raw.count {
+            // 部分选字/短词：只扣除消耗的前缀数字与对应已锁音节，保留剩余数字继续组词
+            raw = String(raw.dropFirst(consumed))
+            consumeT9LockedPrefix(digitsCount: consumed)
+            choices = []
+            externalComposition = false
+            refresh()
+            return choice.text
+        }
+        raw = ""; t9LockedSyllables = []; choices = []; externalComposition = false
         return choice.text
     }
     private func commitAll() -> String {
-        if choices.isEmpty && (mode == "handwriting" || externalComposition) { raw = ""; t9SyllableFilter = nil; externalComposition = false; return "" }
+        if choices.isEmpty && (mode == "handwriting" || externalComposition) { raw = ""; t9LockedSyllables = []; externalComposition = false; return "" }
         var output = ""
         var attempts = 0
         while !raw.isEmpty && attempts < 64 {
@@ -877,9 +1016,9 @@ final class MobileEngine {
             else if let session, let pointer = liana_commit_raw(session) { output += String(cString: pointer); liana_free_string(pointer); refresh() }
             else { output += raw; raw = "" }
             attempts += 1
-            if before == raw { raw = ""; t9SyllableFilter = nil; choices = []; if let session { liana_clear(session) }; break }
+            if before == raw { raw = ""; t9LockedSyllables = []; choices = []; if let session { liana_clear(session) }; break }
         }
-        t9SyllableFilter = nil
+        t9LockedSyllables = []
         return output
     }
     private func save() {
