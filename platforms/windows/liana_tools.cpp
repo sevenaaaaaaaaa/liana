@@ -244,7 +244,7 @@ struct NutritionItemView {
 LianaSession* CreateNutritionSession(HINSTANCE hinst) {
     const std::string base_dict = GetBundledBaseDictPathUtf8(hinst);
     const std::string user_dicts = GetUserDictsDirUtf8();
-    LianaSession* s = liana_new_with_dict_layers(
+    LianaSession* s = liana_new_with_layers(
         "pinyin",
         base_dict.empty() ? nullptr : base_dict.c_str(),
         user_dicts.empty() ? nullptr : user_dicts.c_str());
