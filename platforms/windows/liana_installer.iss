@@ -30,6 +30,7 @@ Source: "build\liana-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\liana-pet.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\liana-tools.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\liana-ai.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\liana-link.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\base.ifd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\base.lm"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "build\liana-peer.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -40,6 +41,7 @@ Source: "build\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\松萝设置与词库管理"; Filename: "{app}\liana-settings.exe"
 Name: "{group}\松萝桌宠"; Filename: "{app}\liana-pet.exe"
 Name: "{group}\松萝快捷工具面板"; Filename: "{app}\liana-tools.exe"; Parameters: "--quick"
+Name: "{group}\松萝 PetLink 跨端收件箱"; Filename: "{app}\liana-link.exe"; Parameters: "--petlink"
 Name: "{group}\卸载松萝输入法"; Filename: "{uninstallexe}"
 
 [Run]
@@ -50,3 +52,4 @@ Filename: "{app}\liana-settings.exe"; Description: "打开松萝设置与词库�
 Filename: "taskkill.exe"; Parameters: "/F /IM liana-pet.exe"; Flags: runhidden; RunOnceId: "KillLianaPet"
 Filename: "taskkill.exe"; Parameters: "/F /IM liana-tools.exe"; Flags: runhidden; RunOnceId: "KillLianaTools"
 Filename: "taskkill.exe"; Parameters: "/F /IM liana-ai.exe"; Flags: runhidden; RunOnceId: "KillLianaAi"
+Filename: "taskkill.exe"; Parameters: "/F /IM liana-link.exe"; Flags: runhidden; RunOnceId: "KillLianaLink"

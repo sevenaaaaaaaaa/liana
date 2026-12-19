@@ -185,6 +185,21 @@ else
     else
       echo "✗ windows-ai-core 断言失败"; sed 's/^/    /' "$OUT/windows-ai-core.out" | head -12; FAILED=$((FAILED+1))
     fi
+
+    WIN_LINK_BIN="$OUT/windows-linkage-core"
+    clang++ -std=c++17 -Wall -Wextra -Werror \
+      -I"$ROOT/crates/ffi/include" -I"$ROOT/platforms/windows" \
+      platforms/windows/tests/linkage_core_tests.cpp \
+      platforms/windows/linkage_core.cpp \
+      "$ROOT/target/release/libliana_ffi.a" \
+      -lsqlite3 -o "$WIN_LINK_BIN" 2>"$OUT/windows-linkage-core.log"
+    if [[ ! -x "$WIN_LINK_BIN" ]]; then
+      echo "✗ windows-linkage-core 编译失败"; sed 's/^/    /' "$OUT/windows-linkage-core.log" | head -20; FAILED=$((FAILED+1))
+    elif "$WIN_LINK_BIN" >"$OUT/windows-linkage-core.out" 2>&1; then
+      echo "✓ windows-linkage-core"; head -1 "$OUT/windows-linkage-core.out"; PASSED=$((PASSED+1))
+    else
+      echo "✗ windows-linkage-core 断言失败"; sed 's/^/    /' "$OUT/windows-linkage-core.out" | head -12; FAILED=$((FAILED+1))
+    fi
   else
     echo "⚠ 跳过 windows-ime-core（缺少 clang++）"
   fi

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "edit_session.h"
+#include "linkage_core.h"
 #include "pet_core.h"
 
 // ---- 全局句柄与唯一 GUID 实体（避免 INITGUID 与 msctf_i.obj 冲突） ----
@@ -87,6 +88,8 @@ constexpr UINT kMenuOpenPetChat = 1007;
 constexpr UINT kMenuOpenQuickPanel = 1008;
 constexpr UINT kMenuOpenVoice = 1009;
 constexpr UINT kMenuOpenAiModels = 1010;
+constexpr UINT kMenuOpenClipAgent = 1011;
+constexpr UINT kMenuOpenPetLink = 1012;
 constexpr UINT kMenuModeBase = 2000;
 
 void PostPetEvent(liana::PetIpcEventType type, uint16_t arg1 = 0, uint32_t arg2 = 0) {
@@ -427,6 +430,8 @@ public:
         const wchar_t* kQuick = L"\x5FEB\x6377\x529F\x80FD\x9762\x677F (Ctrl+`)";      // 快捷功能面板 (Ctrl+`)
         const wchar_t* kVoice = L"\x79BB\x7EBF\x8BED\x97F3 / \x540C\x4F20 (Ctrl+Alt+S)"; // 离线语音 / 同传 (Ctrl+Alt+S)
         const wchar_t* kAiModels = L"\x672C\x5730 AI \x6A21\x578B\x4E2D\x5FC3...";      // 本地 AI 模型中心...
+        const wchar_t* kClipAgent = L"\x526A\x8D34\x677F\x610F\x56FE\x52A9\x624B...";   // 剪贴板意图助手...
+        const wchar_t* kPetLink = L"PetLink \x8DE8\x7AEF\x6536\x4EF6\x7BB1...";           // PetLink 跨端收件箱...
         const wchar_t* kSettings = L"\x6253\x5F00\x677E\x841D\x8BBE\x7F6E\x4E0E\x8BCD\x5E93\x7BA1\x7406..."; // 打开松萝设置与词库管理...
 
         pMenu->AddMenuItem(kMenuToggleTrad, cfg.traditional ? TF_LBMENUF_CHECKED : 0,
@@ -442,6 +447,10 @@ public:
                            static_cast<ULONG>(wcslen(kVoice)), nullptr);
         pMenu->AddMenuItem(kMenuOpenAiModels, 0, nullptr, nullptr, kAiModels,
                            static_cast<ULONG>(wcslen(kAiModels)), nullptr);
+        pMenu->AddMenuItem(kMenuOpenClipAgent, 0, nullptr, nullptr, kClipAgent,
+                           static_cast<ULONG>(wcslen(kClipAgent)), nullptr);
+        pMenu->AddMenuItem(kMenuOpenPetLink, 0, nullptr, nullptr, kPetLink,
+                           static_cast<ULONG>(wcslen(kPetLink)), nullptr);
         pMenu->AddMenuItem(kMenuOpenPet, 0, nullptr, nullptr, kPetShow,
                            static_cast<ULONG>(wcslen(kPetShow)), nullptr);
         pMenu->AddMenuItem(kMenuOpenPetChat, 0, nullptr, nullptr, kPetChat,
@@ -465,6 +474,8 @@ public:
             case kMenuOpenQuickPanel: owner_->OpenToolsApp(L"--quick"); break;
             case kMenuOpenVoice: owner_->OpenAiApp(L"--voice"); break;
             case kMenuOpenAiModels: owner_->OpenAiApp(L"--models"); break;
+            case kMenuOpenClipAgent: owner_->OpenLinkApp(L"--agent"); break;
+            case kMenuOpenPetLink: owner_->OpenLinkApp(L"--petlink"); break;
             case kMenuOpenPet: owner_->OpenPetApp(false); break;
             case kMenuOpenPetChat: owner_->OpenPetApp(true); break;
             case kMenuOpenSettings: owner_->OpenSettingsApp(); break;
@@ -537,6 +548,10 @@ private:
                     L"\x79BB\x7EBF\x8BED\x97F3 / \x540C\x4F20 (Ctrl+Alt+S)");
         AppendMenuW(menu, MF_STRING, kMenuOpenAiModels,
                     L"\x672C\x5730 AI \x6A21\x578B\x4E2D\x5FC3...");
+        AppendMenuW(menu, MF_STRING, kMenuOpenClipAgent,
+                    L"\x526A\x8D34\x677F\x610F\x56FE\x52A9\x624B...");
+        AppendMenuW(menu, MF_STRING, kMenuOpenPetLink,
+                    L"PetLink \x8DE8\x7AEF\x6536\x4EF6\x7BB1...");
         AppendMenuW(menu, MF_STRING, kMenuOpenPet,
                     L"\x5524\x51FA\x677E\x841D\x684C\x5BA0");
         AppendMenuW(menu, MF_STRING, kMenuOpenPetChat,
@@ -628,6 +643,7 @@ STDMETHODIMP CTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD 
     // 导入已持久化的用户词频、按应用模式记忆、自进化账本与营养库
     std::string user_tsv, app_tsv, evo_tsv, nut_tsv;
     liana::ReadTextFileUtf8(liana::GetUserModelPathUtf8(), &user_tsv);
+    user_model_mtime_ = liana::GetFileWriteTimeTicksUtf8(liana::GetUserModelPathUtf8());
     liana::ReadTextFileUtf8(liana::GetAppModePathUtf8(), &app_tsv);
     liana::ReadTextFileUtf8(liana::GetEvolutionPathUtf8(), &evo_tsv);
     liana::ReadTextFileUtf8(liana::GetNutritionPathUtf8(), &nut_tsv);
@@ -968,12 +984,28 @@ void CTextService::ReloadConfigFromDisk() {
 void CTextService::ReloadDictFromDisk(bool show_toast) {
     dict_stamp_mtime_ = liana::GetFileWriteTimeTicksUtf8(liana::GetDictVersionStampPathUtf8());
     const int count = core_.ReloadDictionary(base_dict_path_, user_dicts_dir_);
+    MergeExternalUserModelIfChanged();
     if (show_toast && count >= 0) {
         ITfContext* ctx = GetFocusedContext();
         ui_.ShowToast("\xE8\xAF\x8D\xE5\xBA\x93\xE5\xB7\xB2\xE9\x87\x8D\xE8\xBD\xBD",
                       core_.Config(), ResolveAnchorRect(ctx));
         if (ctx) ctx->Release();
     }
+}
+
+// 其他进程（PetLink 跨端同步、设置中心导入、另一个应用里的 TSF 实例）改写了 user_model.tsv：
+// 以「同名取较大」并回内存，避免下一次自动保存把外部合并结果覆盖掉
+void CTextService::MergeExternalUserModelIfChanged() {
+    if (!core_.IsReady()) return;
+    const std::string path = liana::GetUserModelPathUtf8();
+    const uint64_t mtime = liana::GetFileWriteTimeTicksUtf8(path);
+    if (mtime == 0 || mtime == user_model_mtime_) return;
+    user_model_mtime_ = mtime;
+    std::string disk;
+    if (!liana::ReadTextFileUtf8(path, &disk) || disk.empty()) return;
+    int changed = 0;
+    const std::string merged = liana::MergeWordFreqMaxIntoUserModel(core_.ExportUserModel(), disk, &changed);
+    if (changed > 0) core_.ImportUserData(merged, "", "", "");
 }
 
 void CTextService::SaveUserData(bool force) {
@@ -983,7 +1015,9 @@ void CTextService::SaveUserData(bool force) {
 
     last_save_tick_ = now;
     user_data_dirty_ = false;
+    MergeExternalUserModelIfChanged();
     liana::WriteTextFileUtf8(liana::GetUserModelPathUtf8(), core_.ExportUserModel());
+    user_model_mtime_ = liana::GetFileWriteTimeTicksUtf8(liana::GetUserModelPathUtf8());
     liana::WriteTextFileUtf8(liana::GetAppModePathUtf8(), core_.ExportAppMode());
     liana::WriteTextFileUtf8(liana::GetEvolutionPathUtf8(), core_.ExportEvolution());
     liana::WriteTextFileUtf8(liana::GetNutritionPathUtf8(), core_.ExportNutrition());
@@ -1044,6 +1078,11 @@ void CTextService::OpenToolsApp(const wchar_t* arg) {
 
 void CTextService::OpenAiApp(const wchar_t* arg) {
     const std::wstring exe = FindSiblingExe(L"liana-ai.exe");
+    ShellExecuteW(nullptr, L"open", exe.c_str(), arg, nullptr, SW_SHOWNORMAL);
+}
+
+void CTextService::OpenLinkApp(const wchar_t* arg) {
+    const std::wstring exe = FindSiblingExe(L"liana-link.exe");
     ShellExecuteW(nullptr, L"open", exe.c_str(), arg, nullptr, SW_SHOWNORMAL);
 }
 

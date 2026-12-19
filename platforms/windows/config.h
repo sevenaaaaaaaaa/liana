@@ -83,6 +83,9 @@ std::string GetWishlistPathUtf8();
 std::string GetClipboardHistoryPathUtf8();
 std::string GetStagingShelfDirUtf8();
 std::string GetAiModelsDirUtf8();
+std::string GetOpenFlowConfigPathUtf8();
+std::string GetPetLinkConfigPathUtf8();
+std::string GetPetLinkInboxDirUtf8();
 bool EnsureDirectoryExistsUtf8(const std::string& dir_utf8);
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8);
 std::string GetModuleDirUtf8(void* hmodule);
@@ -91,6 +94,7 @@ std::string GetBundledDictPacksDirUtf8(void* hmodule);
 std::string GetBundledPetExePathUtf8(void* hmodule);
 std::string GetBundledToolsExePathUtf8(void* hmodule);
 std::string GetBundledAiExePathUtf8(void* hmodule);
+std::string GetBundledLinkExePathUtf8(void* hmodule);
 void NotifyLianaConfigChanged();
 void NotifyLianaDictChanged();
 #endif

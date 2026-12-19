@@ -11,6 +11,7 @@ REM   - liana-settings.exe   设置与词库管理中心（GUI + CLI）
 REM   - liana-pet.exe        独立桌面伴打桌宠（透明置顶 + GDI+ 矢量渲染 + 托盘 + 自然语言对话窗）
 REM   - liana-tools.exe      桌面效率工具集（Ctrl+` 功能面板 / 剪贴板历史 / 暂存架 / 喂食学习 / 隐私账本 / 更新检查）
 REM   - liana-ai.exe         本地 AI 模型管理与离线语音/同传/代码口述中心（ADR-0004 零云 API）
+REM   - liana-link.exe       跨端与生态联动中心（剪贴板意图 Agent / OpenFlow 只读知识库 / PetLink 局域网收件箱）
 REM   - base.ifd / base.lm   桌面词库 + 整句搭配模型
 REM   - DictPacks\*.tsv      6 个官方可选领域词包
 REM   - install.cmd / uninstall.cmd
@@ -81,6 +82,7 @@ cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 /LD ^
     "%HERE%edit_session.cpp" ^
     "%HERE%candidate_window.cpp" ^
     "%HERE%textservice.cpp" ^
+    "%HERE%linkage_core.cpp" ^
     /Fo"%HERE%build\obj_tsf\\" ^
     /Fe"%HERE%build\liana_tsf.dll" ^
     /link /DEF:"%HERE%liana_tsf.def" "%HERE%build\liana_ffi.lib" ^
@@ -138,6 +140,19 @@ cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     user32.lib gdi32.lib comctl32.lib shell32.lib advapi32.lib winhttp.lib winmm.lib bcrypt.lib %RUST_WIN_LIBS%
 if errorlevel 1 goto :fail
 
+echo ==^> 7b/9 MSVC 编译跨端与生态联动中心 (liana-link.exe)
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
+    /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
+    "%HERE%liana_link.cpp" ^
+    "%HERE%linkage_core.cpp" ^
+    "%HERE%ai_core.cpp" ^
+    "%HERE%config.cpp" ^
+    /Fo"%HERE%build\obj_link\\" ^
+    /Fe"%HERE%build\liana-link.exe" ^
+    /link /SUBSYSTEM:WINDOWS "%HERE%build\liana_ffi.lib" ^
+    user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib advapi32.lib winhttp.lib %RUST_WIN_LIBS%
+if errorlevel 1 goto :fail
+
 echo ==^> 8/9 编译并运行 Windows 核心逻辑 + 桌宠 + 效率 + AI + FFI 回归测试
 cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
     /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
@@ -188,6 +203,17 @@ if errorlevel 1 goto :fail
 "%HERE%build\ai_core_tests.exe"
 if errorlevel 1 goto :fail
 
+cl /nologo /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /EHsc /O2 ^
+    /I"%ROOT%\crates\ffi\include" /I"%HERE%." ^
+    "%HERE%tests\linkage_core_tests.cpp" ^
+    "%HERE%linkage_core.cpp" ^
+    /Fo"%HERE%build\obj_test\\" ^
+    /Fe"%HERE%build\linkage_core_tests.exe" ^
+    /link "%HERE%build\liana_ffi.lib" shell32.lib advapi32.lib user32.lib %RUST_WIN_LIBS%
+if errorlevel 1 goto :fail
+"%HERE%build\linkage_core_tests.exe"
+if errorlevel 1 goto :fail
+
 echo ==^> 9/9 复制安装脚本与说明文档
 copy /y "%HERE%install.cmd" "%HERE%build\install.cmd" >nul
 copy /y "%HERE%uninstall.cmd" "%HERE%build\uninstall.cmd" >nul
@@ -200,6 +226,7 @@ echo   · liana-settings.exe  (设置与词库管理中心)
 echo   · liana-pet.exe       (独立桌面伴打桌宠)
 echo   · liana-tools.exe     (桌面效率工具集：功能面板/剪贴板/暂存架/喂食/隐私/更新)
 echo   · liana-ai.exe        (本地 AI 模型管理与离线语音/同传/代码口述中心)
+echo   · liana-link.exe      (剪贴板意图 Agent / OpenFlow 知识库 / PetLink 跨端收件箱)
 echo   · base.ifd / base.lm  (词典与搭配模型)
 echo   · DictPacks\*.tsv     (6 个官方可选领域词包)
 echo   · install.cmd         (右键管理员运行或双击自动提权安装)

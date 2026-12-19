@@ -313,6 +313,25 @@ std::string GetAiModelsDirUtf8() {
     EnsureDirectoryExistsUtf8(dir);
     return dir;
 }
+std::string GetOpenFlowConfigPathUtf8() { return GetAppDataDirUtf8() + "\\openflow-kb-config.ini"; }
+std::string GetPetLinkConfigPathUtf8() { return GetAppDataDirUtf8() + "\\petlink.ini"; }
+std::string GetPetLinkInboxDirUtf8() {
+    wchar_t* profile = nullptr;
+    size_t len = 0;
+    std::string dir;
+    if (_wdupenv_s(&profile, &len, L"USERPROFILE") == 0 && profile && *profile) {
+        std::wstring ws(profile);
+        free(profile);
+        if (!ws.empty() && ws.back() != L'\\' && ws.back() != L'/') ws.push_back(L'\\');
+        ws += L"Downloads\\\x677E\x841D\x6536\x4EF6\x7BB1";
+        dir = WideToUtf8(ws);
+    } else {
+        if (profile) free(profile);
+        dir = GetAppDataDirUtf8() + "\\inbox";
+    }
+    EnsureDirectoryExistsUtf8(dir);
+    return dir;
+}
 
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8) {
     if (path_utf8.empty()) return 0;
@@ -363,6 +382,12 @@ std::string GetBundledAiExePathUtf8(void* hmodule) {
     const std::string dir = GetModuleDirUtf8(hmodule);
     if (dir.empty()) return {};
     return dir + "\\liana-ai.exe";
+}
+
+std::string GetBundledLinkExePathUtf8(void* hmodule) {
+    const std::string dir = GetModuleDirUtf8(hmodule);
+    if (dir.empty()) return {};
+    return dir + "\\liana-link.exe";
 }
 
 void NotifyLianaConfigChanged() {

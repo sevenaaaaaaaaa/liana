@@ -68,6 +68,7 @@ public:
     void OpenPetApp(bool open_chat = false);
     void OpenToolsApp(const wchar_t* arg = L"--quick");
     void OpenAiApp(const wchar_t* arg = L"--voice");
+    void OpenLinkApp(const wchar_t* arg = L"--agent");
 
 private:
     bool InitKeyEventSink();
@@ -89,6 +90,7 @@ private:
     void ReloadConfigFromDisk();
     void ReloadDictFromDisk(bool show_toast);
     void SaveUserData(bool force);
+    void MergeExternalUserModelIfChanged();
     void RefreshLangBar();
     void EnsurePetRunningIfEnabled();
 
@@ -109,6 +111,7 @@ private:
     std::string user_dicts_dir_;
     uint64_t config_mtime_ = 0;
     uint64_t dict_stamp_mtime_ = 0;
+    uint64_t user_model_mtime_ = 0;
     uint64_t last_save_tick_ = 0;
     uint64_t last_pet_launch_tick_ = 0;
     bool user_data_dirty_ = false;
