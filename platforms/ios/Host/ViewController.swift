@@ -50,7 +50,7 @@ final class ViewController: UIViewController, UITextViewDelegate {
         let row1 = UIStackView(arrangedSubviews: [settingsTile, dictTile]); row1.distribution = .fillEqually; row1.spacing = 12
 
         let tools = LianaActionTile(title: "实用工具", subtitle: "语音 · 短语 · 密码库", icon: "square.grid.2x2", id: "mobile.tools") { [weak self] in self?.showTools() }
-        let mac = LianaActionTile(title: "连接 Mac", subtitle: "文件与文字，隔空互传", icon: "laptopcomputer", id: "mac.open") { [weak self] in self?.showMacLink() }
+        let mac = LianaActionTile(title: "连接桌宠", subtitle: "Mac / Windows 文件与文字互传", icon: "laptopcomputer", id: "mac.open") { [weak self] in self?.showMacLink() }
         let row2 = UIStackView(arrangedSubviews: [tools, mac]); row2.distribution = .fillEqually; row2.spacing = 12
         stack.addArrangedSubview(LianaUI.vertical([row1, row2], spacing: 12))
 

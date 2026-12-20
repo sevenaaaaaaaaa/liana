@@ -69,7 +69,7 @@ final class MobileToolsHomeViewController: UIViewController {
         case .media:
             return "颜文字，收藏 GIF 到键盘"
         case .sync:
-            return PetLink.load(account:"mac") == nil ? "未配对：扫码一次，之后互传文件与文字" : "已配对 Mac"
+            return PetLink.load(account:"mac").map { "已配对：" + $0.name } ?? "未配对：扫码或粘贴配对码后互传文件与文字"
         }
     }
 

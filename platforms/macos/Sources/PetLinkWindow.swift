@@ -11,13 +11,16 @@ final class PetLinkWindow: NSWindowController {
     private let toggle = NSButton(title: "开始接收", target: nil, action: nil)
     private let copy = NSButton(title: "复制配对码", target: nil, action: nil)
     private let rotate = NSButton(title: "撤销全部配对并换码", target: nil, action: nil)
+    private let windowsCopy = NSButton(title: "复制 Windows 配对码", target: nil, action: nil)
+    private let peerSend = NSButton(title: "发送到对端…", target: nil, action: nil)
+    private let windowsCode = NSTextField(wrappingLabelWithString: "开始接收后显示 Windows 配对码")
     private static var directory: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appendingPathComponent("松萝收件箱", isDirectory: true)
     }
 
     private init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 650), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "连接 iPhone · 桌宠收件箱"
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 790), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = "连接 iPhone / Windows · 桌宠收件箱"
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let stack = NSStackView()
@@ -32,7 +35,7 @@ final class PetLinkWindow: NSWindowController {
         let title = NSTextField(labelWithString: "把文件交给桌宠")
         title.font = .systemFont(ofSize: 23, weight: .bold)
         stack.addArrangedSubview(title)
-        let hint = NSTextField(wrappingLabelWithString: "iPhone 打开松萝 → 连接 Mac 桌宠 → 扫描此码。首次连接在这台 Mac 允许配对，之后可直接发送文件。两端需要在同一局域网。")
+        let hint = NSTextField(wrappingLabelWithString: "iPhone 扫描二维码配对；Windows 打开 liana-link → PetLink，把下方 Windows 配对码粘贴到「对端配对码」。首次 iPhone 连接需在这台 Mac 允许配对。两端需要在同一局域网。")
         hint.font = .systemFont(ofSize: 13)
         stack.addArrangedSubview(hint)
         hint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -52,13 +55,28 @@ final class PetLinkWindow: NSWindowController {
         toggle.target = self; toggle.action = #selector(toggleReceiving)
         copy.target = self; copy.action = #selector(copyCode)
         rotate.target = self; rotate.action = #selector(rotateCode)
+        windowsCopy.target = self; windowsCopy.action = #selector(copyWindowsCode)
+        peerSend.target = self; peerSend.action = #selector(openSender)
         let folder = NSButton(title: "打开松萝收件箱", target: self, action: #selector(openFolder))
-        stack.addArrangedSubview(folder)
+        let windowsRow = NSStackView(views: [windowsCopy, folder, peerSend])
+        windowsRow.spacing = 8
+        stack.addArrangedSubview(windowsRow)
+        windowsCode.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        windowsCode.isSelectable = true
+        windowsCode.isEditable = false
+        windowsCode.maximumNumberOfLines = 4
+        windowsCode.lineBreakMode = .byCharWrapping
+        windowsCode.drawsBackground = true
+        windowsCode.backgroundColor = .textBackgroundColor
+        stack.addArrangedSubview(windowsCode)
+        windowsCode.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        windowsCode.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         let note = NSTextField(wrappingLabelWithString: "仅接收已配对设备主动选择的文件；剪贴板默认关闭，勾选后允许配对设备按需发送／读取文字（最多 4KB）。单文件上限 200MB。配对码含密钥，请只交给自己的设备。文件会一直保留，不自动打开。")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         stack.addArrangedSubview(note)
         note.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         copy.isEnabled = false
+        windowsCopy.isEnabled = false
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -85,6 +103,10 @@ final class PetLinkWindow: NSWindowController {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
             }
             receiver.onStatus = { [weak self] in self?.status.stringValue = $0 }
+            receiver.onV2Port = { [weak self, weak receiver] _ in
+                guard let self, let receiver, self.receiver === receiver else { return }
+                self.refreshWindowsCode()
+            }
             receiver.authorize = { [weak self, weak receiver] _, name, finish in
                 guard let receiver, self?.receiver === receiver else { finish(false); return }
                 let alert = NSAlert()
@@ -117,6 +139,7 @@ final class PetLinkWindow: NSWindowController {
             UserDefaults.standard.set(true, forKey: "PetLink.enabled")
             toggle.title = "停止接收"; copy.isEnabled = true
             renderQR(profile.pairingCode)
+            refreshWindowsCode()
         } catch { status.stringValue = error.localizedDescription }
     }
     @objc private func toggleClipboard() { UserDefaults.standard.set(clipboardToggle.state == .on, forKey: "PetLink.clipboard") }
@@ -125,6 +148,8 @@ final class PetLinkWindow: NSWindowController {
             receiver.stop(); self.receiver = nil
             UserDefaults.standard.set(false, forKey: "PetLink.enabled")
             toggle.title = "开始接收"; qr.image = nil; copy.isEnabled = false
+            windowsCopy.isEnabled = false
+            windowsCode.stringValue = "已停止接收，配对记录保留。"
             status.stringValue = "已停止接收，配对记录保留。"
         } else { start() }
     }
@@ -132,6 +157,26 @@ final class PetLinkWindow: NSWindowController {
         guard receiver != nil, let profile else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(profile.pairingCode, forType: .string)
         status.stringValue = "配对码已复制，请在 iPhone 松萝里选择粘贴配对码。"
+    }
+    private func refreshWindowsCode() {
+        guard let receiver, let port = receiver.v2Port, let profile else {
+            windowsCode.stringValue = "正在等待局域网服务…"
+            windowsCopy.isEnabled = false
+            return
+        }
+        guard let ip = PetLink.localIPv4Address(), let code = profile.windowsPairingCode(host: ip, port: port) else {
+            windowsCode.stringValue = "未找到局域网 IPv4 地址，请检查网络后重新开始接收。"
+            windowsCopy.isEnabled = false
+            return
+        }
+        windowsCode.stringValue = code
+        windowsCopy.isEnabled = true
+    }
+    @objc private func openSender() { PetLinkSenderWindow.shared.show() }
+    @objc private func copyWindowsCode() {
+        guard receiver != nil, windowsCopy.isEnabled else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(windowsCode.stringValue, forType: .string)
+        status.stringValue = "Windows 配对码已复制，可在 Windows liana-link 的「对端配对码」粘贴。"
     }
     @objc private func rotateCode() {
         let alert = NSAlert()

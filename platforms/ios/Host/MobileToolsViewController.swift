@@ -11,7 +11,7 @@ final class MobileToolsViewController:UIViewController,UIDocumentPickerDelegate,
             case .voice: return "语音转文字"
             case .dictionary: return "词库与短语"
             case .media: return "表情与 GIF"
-            case .sync: return "连接 Mac"
+            case .sync: return "连接桌宠"
             }
         }
         var icon:String {
@@ -213,11 +213,11 @@ final class MobileToolsViewController:UIViewController,UIDocumentPickerDelegate,
         case .sync:
             content.addArrangedSubview(LianaUI.label("和 Mac，保持默契。",size:24,weight:.semibold))
             let profile=PetLink.load(account:"mac")
-            content.addArrangedSubview(LianaUI.card([LianaUI.label(profile?.name ?? "尚未配对 Mac",size:19,weight:.semibold),LianaUI.label(profile == nil ? "扫码一次，之后轻松连接。" : "同一局域网内，可发送文件与同步文字。",size:13,muted:true),LianaUI.button("连接 Mac 桌宠",icon:"laptopcomputer",role:.primary,id:"mobile.mac") { [weak self] in self?.present(UINavigationController(rootViewController:PetLinkViewController()),animated:true) }]))
+            content.addArrangedSubview(LianaUI.card([LianaUI.label(profile?.name ?? "尚未配对桌宠",size:19,weight:.semibold),LianaUI.label(profile == nil ? "扫码或粘贴配对码，之后轻松连接。" : "同一局域网内，可发送文件与同步文字。",size:13,muted:true),LianaUI.button("连接桌宠",icon:"laptopcomputer",role:.primary,id:"mobile.mac") { [weak self] in self?.present(UINavigationController(rootViewController:PetLinkViewController()),animated:true) }]))
             let pairing=LianaUI.button("将配对复制给键盘",icon:"link",role:.utility,id:"mobile.pairing") { [weak self] in
                 guard let self,let profile=PetLink.load(account:"mac") else { return }; self.copy(KeyboardPayload(kind:"pairing",text:profile.pairingCode),in:.sync)
             }; pairing.isEnabled=profile != nil; content.addArrangedSubview(pairing)
-            content.addArrangedSubview(LianaUI.label("键盘工具 → 同步 → 接收配对。Mac 收件箱开启剪贴板许可后，即可按需双向同步文字。",size:13,muted:true))
+            content.addArrangedSubview(LianaUI.label("键盘工具 → 同步 → 接收配对。对端开启剪贴板许可后，即可按需双向同步文字。",size:13,muted:true))
             content.addArrangedSubview(LianaActionRow(title:"外接语音与编码设备",subtitle:"了解蓝牙 HID 与 BLE 的连接方式",icon:"waveform",id:"mobile.devices") { [weak self] in self?.present(UINavigationController(rootViewController:LianaGuideViewController()),animated:true) })
             content.addArrangedSubview(LianaUI.button("开源代码与许可", role: .plain, id: "mobile.licenses") {
                 guard let url = URL(string: "https://github.com/sevenaaaaaaaaa/liana/tree/main/platforms/ios/Vendor") else { return }

@@ -2,6 +2,18 @@
 
 松萝 Liana 面向用户的版本记录，新版本在上。每日构建见 GitHub Releases 中的 **Nightly** 预发布。
 
+## 0.47.0 — 2026-12-20 · Windows ↔ Mac / iPhone 互通：Apple 端实现 PetLink v2，绕开 SChannel 无 TLS-PSK
+
+Windows 自带的 SChannel 不支持 Mac/iPhone 正在用的外部 TLS-PSK，所以 Windows 端此前只能用另一套 PetLink v2（双向 HMAC-SHA256 认证 + 按方向 AES-256-GCM），与 Apple 端不互通。本轮不引入第三方 TLS 库、也不改 Windows 已上线协议，而是让 Mac/iPhone 共享层直接支持 PetLink v2：
+
+- **Apple 端新增 PetLink v2 传输（`platforms/apple/PetLinkV2.swift`）**：握手 transcript、HMAC-SHA256 证明、分方向密钥派生、4 字节大端帧长 + AES-256-GCM（4 字节 0 + 8 字节大端计数器 nonce）与 `platforms/windows/liana_link.cpp` 逐字节一致；PSK 本身仍永不上网。
+- **Mac 收件箱兼容 Windows 客户端**：额外监听 `47832`（被占用自动换随机端口并写进配对码），按 Windows 命令协议处理 `CLIP_PUSH` / `CLIP_PULL` / `FILE_SEND` / `SYNC_CRDT`；剪贴板仍默认关闭且必须在收件箱勾选允许，文件仍进松萝收件箱、编号不覆盖、逐块限长并原子改名。原 Apple↔Apple 的 Bonjour + TLS-PSK 流程保持不变，旧 iPhone 二维码继续可用。
+- **iPhone 发件端兼容 Windows 服务端**：主 App 粘贴 Windows `liana-pair://v1?...` 本机配对码后，发送文件、推送/拉取剪贴板、同步词库都走 PetLink v2；键盘通过主 App 复制的配对码也能继续向 Windows 同步剪贴板和词频。
+- **两种配对码互通**：Apple `liana-pet://pair/<base64 JSON>` 与 Windows `liana-pair://v1?host=...&port=...&psk=...&name=...` 都能解析；Mac 用同一把 PSK 生成 Windows 配对码并在收件箱里显示/复制；URL 编码、中文设备名和无效码校验均有回归。
+- **Mac 可主动发送**：收件箱增加「发送到对端…」窗口，粘贴 Windows 本机配对码（或另一台 Mac 的配对码）后可发送文件、发送/接收剪贴板、同步词库；收件箱窗口同时显示并复制 Windows 配对码。iPhone 仍只作发件端（Mac 负责收件），Windows 既可收也可发。
+- **安全边界**：Windows v2 设备以持有配对码中的 PSK 认证，不弹首次确认（与 Windows↔Windows 一致）；Mac 对 iPhone 仍保留首次允许配对；v2 文字剪贴板仍为 4KB 上限、默认关闭，文件 200MiB、64KiB 分块，词频同步按「同名取较大」合并且只交换词频。Windows 协议不携带文件 SHA-256，Mac 侧按约定长度与分块校验并原子落盘，完整校验仍适用于 Apple↔Apple。
+- **验证**：新增 Swift 协议向量（与独立计算的 Windows HMAC/AES-GCM 输出逐字节比对）、配对码互转、错误密钥拒绝、iPhone 发件端 ↔ Mac v2 服务端的文件/剪贴板/同步闭环，以及模拟 Windows 服务端的发件端回归；原有 TLS-PSK 传输与 Mac 窗口布局测试保持通过。Windows 实机与 Mac/iPhone 对传仍待真机验收。
+
 ## 0.46.0 — 2026-12-20 · 整句同音词排序：用满 4 字搭配窗口、放宽同音候选、新增留出评测集
 
 - **搭配窗口用满 4 字**：整句解码在词与词交界处原来只取「上文末尾 2 字 + 词头 2 字」，漏掉 1+3 与 3+1 的搭配——例如模型里有「交物业费」，但「交 + 物业费」这种 1 字上文 + 3 字词头的切法根本查不到，只能让词频更高的「叫物业费」赢。现在枚举 4 字窗口的全部合法切法（1+1、1+2、1+3、2+1、2+2、3+1）。

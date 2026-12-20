@@ -12,6 +12,14 @@ final class GlassToast {
     static let shared = GlassToast()
     func show(_ value: String, symbol: String, duration: Double) {}
 }
+final class EncryptedStore {
+    static let shared = EncryptedStore()
+    var userModelTsv = ""
+    func mergeUserModel(tsv: String) {}
+}
+final class LianaInputController {
+    static func syncLocalSource() -> (tsv: String, device: String) { ("", "mac-test") }
+}
 
 @main
 struct PetLinkWindowTests {
@@ -33,7 +41,7 @@ struct PetLinkWindowTests {
         view.layoutSubtreeIfNeeded()
         controller.window?.display()
         let titles = Set(views(view).compactMap { ($0 as? NSButton)?.title })
-        precondition(titles.isSuperset(of: ["开始接收", "复制配对码", "撤销全部配对并换码", "打开松萝收件箱"]))
+        precondition(titles.isSuperset(of: ["开始接收", "复制配对码", "复制 Windows 配对码", "发送到对端…", "撤销全部配对并换码", "打开松萝收件箱"]))
         for control in views(view) where control is NSButton || control is NSTextField {
             let rect = control.convert(control.bounds, to: view)
             precondition(rect.minY >= 0 && rect.maxY <= view.bounds.maxY, "Receiver control clipped")

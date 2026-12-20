@@ -882,7 +882,7 @@ LRESULT CALLBACK LinkWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 MakeCtrl(L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER,
                          16, 170, 560, 190, kOfLogEdit);
             } else {
-                MakeCtrl(L"STATIC", Utf8ToW("本机配对码（只给自己的另一台 Windows，256-bit PSK；Mac/iPhone 请用桌宠收件箱）：").c_str(),
+                MakeCtrl(L"STATIC", Utf8ToW("本机配对码（Windows / Mac / iPhone 通用，256-bit PSK，密钥不上网）：").c_str(),
                          0, 16, 12, 560, 20, 0);
                 MakeCtrl(L"EDIT", L"", ES_READONLY | ES_AUTOHSCROLL, 16, 36, 360, 26, kPlMyCodeEdit, WS_EX_CLIENTEDGE);
                 MakeCtrl(L"BUTTON", Utf8ToW("复制配对码").c_str(), BS_PUSHBUTTON, 384, 36, 92, 26, kPlCopyCodeBtn);
@@ -891,7 +891,7 @@ LRESULT CALLBACK LinkWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 MakeCtrl(L"BUTTON", Utf8ToW("开启局域网接收服务（松萝收件箱）").c_str(), BS_AUTOCHECKBOX, 16, 72, 270, 22, kPlListenChk);
                 MakeCtrl(L"BUTTON", Utf8ToW("允许已配对设备双向读写文字剪贴板").c_str(), BS_AUTOCHECKBOX, 296, 72, 280, 22, kPlAllowClipChk);
 
-                MakeCtrl(L"STATIC", Utf8ToW("对端配对码（发送文件 / 双向剪贴板 / CRDT 词频同步）：").c_str(), 0, 16, 104, 460, 20, 0);
+                MakeCtrl(L"STATIC", Utf8ToW("对端配对码（Windows 本机码，或 Mac 收件箱的 Windows 配对码）：").c_str(), 0, 16, 104, 560, 20, 0);
                 MakeCtrl(L"EDIT", L"", ES_AUTOHSCROLL, 16, 126, 560, 26, kPlPeerCodeEdit, WS_EX_CLIENTEDGE);
 
                 MakeCtrl(L"BUTTON", Utf8ToW("推送剪贴板").c_str(), BS_PUSHBUTTON, 16, 162, 106, 30, kPlSendClipBtn);
@@ -906,7 +906,7 @@ LRESULT CALLBACK LinkWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_link.my_psk = GenerateRandomPskHex();
                 RefreshMyPairCodeUi();
                 AppendLog(hwnd, kPlStatusEdit, "收件箱目录：" + GetPetLinkInboxDirUtf8());
-                AppendLog(hwnd, kPlStatusEdit, "协议 PetLink v2：配对密钥不上网，双向 HMAC 认证 + AES-256-GCM 加密。");
+                AppendLog(hwnd, kPlStatusEdit, "协议 PetLink v2：配对密钥不上网，双向 HMAC 认证 + AES-256-GCM 加密；兼容 Windows 与 Mac 收件箱。");
                 if (g_link.my_psk.empty()) AppendLog(hwnd, kPlStatusEdit, "系统随机数生成失败，无法开启接收服务。");
             }
             return 0;
@@ -1100,7 +1100,7 @@ LRESULT CALLBACK LinkWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     SecureChannel ch(s);
                     if (!ch.HandshakeAsClient(peer.psk_hex)) {
-                        AppendLog(hwnd, kPlStatusEdit, "配对认证失败：对端配对码已更换，或对端不是松萝 Windows PetLink v2。");
+                        AppendLog(hwnd, kPlStatusEdit, "配对认证失败：对端配对码已更换，或对端不是松萝 PetLink v2 设备。");
                         closesocket(s);
                         return 0;
                     }

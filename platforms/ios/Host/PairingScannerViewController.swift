@@ -11,7 +11,7 @@ final class PairingScannerViewController: UIViewController, AVCaptureMetadataOut
     private var finished = false
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "扫描 Mac 桌宠配对码"
+        title = "扫描桌宠配对码"
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
         view.backgroundColor = .black
         let appearance = UINavigationBarAppearance(); appearance.configureWithTransparentBackground()
@@ -58,7 +58,7 @@ final class PairingScannerViewController: UIViewController, AVCaptureMetadataOut
     }
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
         guard !finished, let code = metadataObjects.compactMap({ ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }).first else { return }
-        guard (try? PetLink.Profile.parse(code)) != nil else { hint.text = "请扫描 Mac 桌宠显示的松萝配对码。"; return }
+        guard (try? PetLink.Profile.parse(code)) != nil else { hint.text = "请扫描 Mac 桌宠显示的松萝二维码，或返回粘贴 Windows 配对码。"; return }
         UISelectionFeedbackGenerator().selectionChanged()
         finished = true
         let callback = onCode

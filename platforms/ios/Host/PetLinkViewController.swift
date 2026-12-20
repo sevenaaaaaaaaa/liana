@@ -28,11 +28,11 @@ final class PetLinkViewController: UIViewController, UIDocumentPickerDelegate {
     }()
 
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "Mac 桌宠"; LianaUI.navigation(self)
+        super.viewDidLoad(); title = "桌宠文件桥"; LianaUI.navigation(self)
         navigationItem.rightBarButtonItem = LianaUI.closeItem(id: "mac.done") { [weak self] in self?.done() }
         let stack = LianaUI.scrollStack(in: self, spacing: 20)
-        stack.addArrangedSubview(LianaUI.label("把文件交给 Mac 桌宠", size: 25, weight: .semibold))
-        stack.addArrangedSubview(LianaUI.label("同一局域网，配对后轻松连接。", size: 14, muted: true))
+        stack.addArrangedSubview(LianaUI.label("把文件交给 Mac / Windows 桌宠", size: 25, weight: .semibold))
+        stack.addArrangedSubview(LianaUI.label("同一局域网，扫码或粘贴配对码后轻松连接。", size: 14, muted: true))
         macName.font = LianaPalette.font(19, weight: .semibold); macName.textColor = LianaPalette.ink; macName.numberOfLines = 0; macName.adjustsFontForContentSizeCategory = true
         let pair = UIStackView(); pair.distribution = .fillEqually; pair.spacing = 10
         let scan = button("扫码配对", symbol: "qrcode.viewfinder", id: "mac.scan") { [weak self] in
@@ -42,15 +42,15 @@ final class PetLinkViewController: UIViewController, UIDocumentPickerDelegate {
         }
         (scan as? LianaPressButton)?.surface = .primary; pair.addArrangedSubview(scan)
         pair.addArrangedSubview(button("粘贴配对码", symbol: "doc.on.clipboard", id: "mac.paste") { [weak self] in
-            guard let code = UIPasteboard.general.string else { self?.status.text = "请先在 Mac 复制配对码，再回来粘贴。"; return }
+            guard let code = UIPasteboard.general.string else { self?.status.text = "请先在 Mac / Windows 复制配对码，再回来粘贴。"; return }
             self?.pair(code.trimmingCharacters(in: .whitespacesAndNewlines))
         })
-        let connect = button("连接已配对 Mac", symbol: "link", id: "mac.connect") { [weak self] in
+        let connect = button("连接已配对设备", symbol: "link", id: "mac.connect") { [weak self] in
             guard let self else { return }; if self.connected { self.sender.disconnect() } else { self.connect() }
         }; connectionButton = connect
-        stack.addArrangedSubview(LianaUI.card([macName, LianaUI.label("在 Mac 右键桌宠 → 连接 iPhone，打开配对二维码。", size: 13, muted: true), pair, connect]))
+        stack.addArrangedSubview(LianaUI.card([macName, LianaUI.label("Mac：右键桌宠 → 连接 iPhone，打开二维码；Windows：在 liana-link 复制本机配对码。", size: 13, muted: true), pair, connect]))
         status.numberOfLines = 0; status.font = LianaPalette.font(14); status.textColor = LianaPalette.muted; status.adjustsFontForContentSizeCategory = true
-        status.accessibilityIdentifier = "mac.status"; status.text = "扫描一次并在 Mac 允许配对，之后可直接连接。"
+        status.accessibilityIdentifier = "mac.status"; status.text = "扫描一次并在 Mac 允许配对，或粘贴 Windows 配对码，之后可直接连接。"
         stack.addArrangedSubview(LianaUI.card([status]))
         sendButton.surface = .primary; sendButton.rounded = 14
         sendButton.setImage(UIImage(systemName: "doc.badge.arrow.up"), for: .normal)
@@ -64,7 +64,7 @@ final class PetLinkViewController: UIViewController, UIDocumentPickerDelegate {
         stack.addArrangedSubview(LianaUI.card([LianaUI.label("收件位置", size: 12, weight: .medium, muted: true), LianaUI.label("下载 → 松萝收件箱", size: 17, weight: .semibold)]))
         let forget = LianaUI.button("忘记此 Mac", role: .plain, id: "mac.forget") { [weak self] in
             guard let self else { return }
-            let alert = UIAlertController(title: "忘记配对的 Mac？", message: "需要重新扫描才能连接。Mac 收件箱中的文件保留。", preferredStyle: .alert)
+            let alert = UIAlertController(title: "忘记配对的设备？", message: "需要重新扫码或粘贴配对码才能连接。对端收件箱中的文件保留。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "取消", style: .cancel))
             alert.addAction(UIAlertAction(title: "忘记", style: .destructive) { [weak self] _ in
                 self?.sender.disconnect(); PetLink.forget(account: "mac"); self?.profile = nil; self?.updateSendButton()
@@ -88,11 +88,11 @@ final class PetLinkViewController: UIViewController, UIDocumentPickerDelegate {
         LianaUI.button(title, icon: symbol, role: .utility, id: id, action: action)
     }
     private func updateSendButton() {
-        macName.text = profile.map { "已配对：" + $0.name } ?? "尚未配对 Mac"
+        macName.text = profile.map { "已配对：" + $0.name } ?? "尚未配对桌宠"
         sendButton.isEnabled = connected && !sending
-        let title = connected ? (pendingFile.map { "发送「" + $0.lastPathComponent + "」" } ?? "选择文件发送") : "先连接 Mac，再选择文件"
+        let title = connected ? (pendingFile.map { "发送「" + $0.lastPathComponent + "」" } ?? "选择文件发送") : "先连接桌宠，再选择文件"
         sendButton.setTitle(title, for: .normal)
-        connectionButton?.setTitle(connected ? "已连接 · 点击断开" : "连接已配对 Mac", for: .normal)
+        connectionButton?.setTitle(connected ? "已连接 · 点击断开" : "连接已配对设备", for: .normal)
         connectionButton?.isEnabled = profile != nil
         connectionButton?.isHidden = profile == nil
         forgetButton?.isEnabled = profile != nil
@@ -110,7 +110,7 @@ final class PetLinkViewController: UIViewController, UIDocumentPickerDelegate {
         } catch { status.text = error.localizedDescription }
     }
     private func connect() {
-        guard let profile else { status.text = "请先扫描 Mac 二维码，或粘贴 Mac 复制的配对码。"; return }
+        guard let profile else { status.text = "请先扫描 Mac 二维码，或粘贴 Mac / Windows 的配对码。"; return }
         sender.connect(profile: profile)
     }
     private func chooseFile() {

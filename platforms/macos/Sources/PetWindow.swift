@@ -1949,7 +1949,7 @@ final class PetWindowController {
         )
         shelf.target = self
         menu.addItem(shelf)
-        let receive = NSMenuItem(title: "连接 iPhone／接收文件…", action: #selector(petMenuReceiveFiles(_:)), keyEquivalent: "")
+        let receive = NSMenuItem(title: "连接 iPhone / Windows · 收件箱…", action: #selector(petMenuReceiveFiles(_:)), keyEquivalent: "")
         receive.target = self
         menu.addItem(receive)
         let voiceCode = NSMenuItem(

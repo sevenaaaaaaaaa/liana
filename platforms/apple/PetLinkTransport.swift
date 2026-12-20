@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Security
 import CryptoKit
+import Darwin
 
 enum PetLink {
     static let serviceType = "_liana-pet._tcp"
@@ -14,21 +15,146 @@ enum PetLink {
         let id: UUID
         let name: String
         let key: Data
+        /// 非 nil 表示对端使用 PetLink v2（Windows 兼容 TCP 协议），直连 host:port。
+        var host: String? = nil
+        var port: UInt16? = nil
         var service: String { "Liana-" + id.uuidString }
+        var isV2Direct: Bool { host != nil && port != nil }
         var pairingCode: String { "liana-pet://pair/" + (try! JSONEncoder().encode(self)).base64EncodedString() }
+        /// 给 Windows `liana-link.exe --petlink` 粘贴的配对码（与 Apple QR 使用同一把 PSK）。
+        func windowsPairingCode(host: String, port: UInt16) -> String? {
+            guard !host.isEmpty, port > 0, key.count == 32 else { return nil }
+            var code = "liana-pair://v1?host=\(PetLink.urlEncode(host))&port=\(port)&psk=\(PetLink.hex(key))"
+            if !name.isEmpty { code += "&name=\(PetLink.urlEncode(name))" }
+            return code
+        }
         static func parse(_ code: String) throws -> Profile {
+            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.lowercased().hasPrefix("liana-pair://v1?") {
+                return try parseWindows(trimmed)
+            }
             let prefix = "liana-pet://pair/"
-            guard code.count < 4096, code.hasPrefix(prefix),
-                  let data = Data(base64Encoded: String(code.dropFirst(prefix.count))),
+            guard trimmed.count < 4096, trimmed.hasPrefix(prefix),
+                  let data = Data(base64Encoded: String(trimmed.dropFirst(prefix.count))),
                   let profile = try? JSONDecoder().decode(Self.self, from: data),
-                  profile.version == 1, profile.key.count == 32, !profile.name.isEmpty, profile.name.count <= 80 else { throw Failure.message("配对码无效，请重新扫描 Mac 上的二维码。") }
+                  profile.version == 1, profile.key.count == 32, !profile.name.isEmpty, profile.name.count <= 80 else { throw Failure.message("配对码无效，请重新扫描或粘贴松萝配对码。") }
+            if (profile.host == nil) != (profile.port == nil) { throw Failure.message("配对码无效，请重新扫描或粘贴松萝配对码。") }
+            if let host = profile.host, let port = profile.port {
+                guard !host.isEmpty, port > 0 else { throw Failure.message("配对码无效，请重新扫描或粘贴松萝配对码。") }
+            }
             return profile
+        }
+        private static func parseWindows(_ code: String) throws -> Profile {
+            guard code.count < 4096 else { throw Failure.message("配对码无效，请重新粘贴松萝配对码。") }
+            let query = String(code.dropFirst("liana-pair://v1?".count))
+            var host = ""
+            var port: UInt16?
+            var pskHex = ""
+            var name = ""
+            for pair in query.split(separator: "&", omittingEmptySubsequences: false) {
+                guard let eq = pair.firstIndex(of: "=") else { continue }
+                let key = pair[..<eq].lowercased()
+                let rawValue = String(pair[pair.index(after: eq)...])
+                guard let value = PetLink.urlDecode(rawValue)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                    throw Failure.message("配对码无效，请重新粘贴松萝配对码。")
+                }
+                switch key {
+                case "host": host = value
+                case "port":
+                    guard !value.isEmpty, value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), let parsed = UInt16(value), parsed > 0 else { continue }
+                    port = parsed
+                case "psk": pskHex = value.lowercased()
+                case "name": name = value
+                default: break
+                }
+            }
+            guard !host.isEmpty, let port, port > 0, pskHex.count == 64,
+                  let key = PetLinkV2.bytes(fromHex: pskHex), key.count == 32 else {
+                throw Failure.message("配对码无效，请重新粘贴松萝配对码。")
+            }
+            let resolvedName = name.isEmpty ? "Windows PC" : name
+            guard resolvedName.count <= 80 else { throw Failure.message("配对码无效，请重新粘贴松萝配对码。") }
+            var material = Data("liana-pair|".utf8)
+            material.append(key)
+            material.append(Data("|\(host)|\(port)".utf8))
+            let digest = Array(SHA256.hash(data: material).prefix(16))
+            let hex = PetLink.hex(digest)
+            let idText = "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
+            guard let id = UUID(uuidString: idText) else { throw Failure.message("配对码无效，请重新粘贴松萝配对码。") }
+            return Profile(id: id, name: resolvedName, key: key, host: host, port: port)
         }
         static func create(name: String) throws -> Profile {
             var bytes = [UInt8](repeating: 0, count: 32)
             guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw Failure.message("无法生成配对密钥。") }
             return Profile(id: UUID(), name: String(name.prefix(80)), key: Data(bytes))
         }
+    }
+
+    static func urlEncode(_ text: String) -> String {
+        var out = ""
+        for byte in text.utf8 {
+            switch byte {
+            case 0x41...0x5A, 0x61...0x7A, 0x30...0x39, 0x2D, 0x5F, 0x2E, 0x7E:
+                out.append(Character(UnicodeScalar(byte)))
+            default:
+                out += String(format: "%%%02X", byte)
+            }
+        }
+        return out
+    }
+
+    static func urlDecode(_ text: String) -> String? {
+        let bytes = Array(text.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count)
+        var i = 0
+        while i < bytes.count {
+            let c = bytes[i]
+            if c == 0x25, i + 2 < bytes.count, let hi = hexValue(bytes[i + 1]), let lo = hexValue(bytes[i + 2]) {
+                out.append((hi << 4) | lo)
+                i += 3
+            } else if c == 0x2B {
+                out.append(0x20)
+                i += 1
+            } else {
+                out.append(c)
+                i += 1
+            }
+        }
+        return String(bytes: out, encoding: .utf8)
+    }
+
+    private static func hexValue(_ c: UInt8) -> UInt8? {
+        switch c {
+        case 0x30...0x39: return c - 0x30
+        case 0x61...0x66: return c - 0x61 + 10
+        case 0x41...0x46: return c - 0x41 + 10
+        default: return nil
+        }
+    }
+
+    /// 取本机局域网 IPv4，供 Windows 端粘贴 `liana-pair://v1?...` 配对码。
+    static func localIPv4Address() -> String? {
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return nil }
+        defer { freeifaddrs(interfaces) }
+        var preferred: String?
+        var fallback: String?
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            let flags = Int32(current.pointee.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let addr = current.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: host)
+            guard !ip.isEmpty, !ip.hasPrefix("127."), !ip.hasPrefix("169.254."), ip != "0.0.0.0" else { continue }
+            let name = String(cString: current.pointee.ifa_name)
+            if name == "en0" || name == "en1" { preferred = ip; break }
+            if fallback == nil { fallback = ip }
+        }
+        return preferred ?? fallback
     }
 
     enum Failure: LocalizedError {

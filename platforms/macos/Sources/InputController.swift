@@ -276,7 +276,7 @@ final class LianaInputController: IMKInputController {
         let settings = NSMenuItem(title: "松萝设置…", action: #selector(openSettingsCenter(_:)), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
-        let receiveFiles = NSMenuItem(title: "连接 iPhone／接收文件…", action: #selector(openPetLink(_:)), keyEquivalent: "")
+        let receiveFiles = NSMenuItem(title: "连接 iPhone / Windows · 收件箱…", action: #selector(openPetLink(_:)), keyEquivalent: "")
         receiveFiles.target = self
         menu.addItem(receiveFiles)
         let update = NSMenuItem(title: "检查更新…", action: #selector(openUpdates(_:)), keyEquivalent: "")
