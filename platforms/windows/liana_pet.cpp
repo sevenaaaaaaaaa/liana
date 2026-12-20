@@ -424,7 +424,7 @@ void ScanPetPacks() {
         const std::string pdir = JoinPathUtf8(root, id);
         std::string raw;
         if (!ReadTextFileUtf8(JoinPathUtf8(pdir, "pet.json"), &raw)) continue;
-        PackInfo info;
+        PetApp::PackInfo info;
         info.id = id;
         info.name = ReadJsonString(raw, "name");
         if (info.name.empty()) info.name = id;
