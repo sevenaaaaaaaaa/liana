@@ -1,7 +1,8 @@
 //! 字级搭配模型（整句解码的上下文打分）。
 //!
 //! 每条是 2～4 个字的片段及其搭配分（越高越像真实语料里的连续片段）。整句解码时，
-//! 在词与词的交界处取「上文末尾 1～2 个字 + 下一个词开头 1～2 个字」能匹配到的最高分，
+//! 在词与词的交界处取「上文末尾 1～3 个字 + 下一个词开头 1～3 个字（合计不超过 4 字）」
+//! 能匹配到的最高分（`junction_wide`；旧 `junction` 只用 2+2），
 //! 让「什么时候到的」压过「什么时候道德」、「尽快回复你」压过「尽快恢复你」。
 //!
 //! 文件格式 LMC2（小端），按块压缩，加载后不再展开：
@@ -317,7 +318,7 @@ impl Collocations {
         None
     }
 
-    /// 交界处的搭配证据：上文末尾 1～2 个字 + 词开头 1～2 个字（合计不超过 4 个字）的各种拼法里，
+    /// 交界处的搭配证据（旧窗口 2+2）：上文末尾 1～2 个字 + 词开头 1～2 个字的各种拼法里，
     /// 每条命中的片段贡献 `max(0, 分 - base)`，全部加起来（多条证据一起投票，比只取最高分稳：
     /// 越长的片段原始分天然越高，只取最高分会让一条偶然的 4 字片段压过几条一致的短片段）。
     /// 一条都没命中返回 0。
@@ -333,19 +334,40 @@ impl Collocations {
     /// **有效解法是把模型建全**——抽取条目从 1100 万（42MB 档）涨到 5160 万（173MB 档）后
     /// seed 整句 Top-1 69.2%→75.0%。分档实测与测量注意事项见 `crates/dict/data/SOURCES.md`。
     pub fn junction(&self, context: &str, word: &str, base: f32) -> f32 {
+        self.junction_window(context, word, base, 2, 2)
+    }
+
+    /// 与 [`junction`] 相同，但用满 4 字窗口的所有切法：上文末尾 1～3 字 + 词开头 1～3 字
+    /// （合计不超过 4 字）。旧版只取 2+2，漏掉「1 字上文 + 3 字词头」和「3 字上文 + 1 字词头」，
+    /// 例如「交 + 物业费」这种 1+3 搭配无法命中「交物业费」。
+    pub fn junction_wide(&self, context: &str, word: &str, base: f32) -> f32 {
+        self.junction_window(context, word, base, 3, 3)
+    }
+
+    fn junction_window(
+        &self,
+        context: &str,
+        word: &str,
+        base: f32,
+        max_tail: usize,
+        max_head: usize,
+    ) -> f32 {
         let tail: Vec<char> = context
             .chars()
             .rev()
-            .take(2)
+            .take(max_tail)
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
             .collect();
-        let head: Vec<char> = word.chars().take(2).collect();
+        let head: Vec<char> = word.chars().take(max_head).collect();
         let mut total = 0.0;
         let mut buf: Vec<char> = Vec::with_capacity(MAX_KEY_CHARS);
         for cl in 1..=tail.len() {
             for wl in 1..=head.len() {
+                if cl + wl > MAX_KEY_CHARS {
+                    continue;
+                }
                 buf.clear();
                 buf.extend_from_slice(&tail[tail.len() - cl..]);
                 buf.extend_from_slice(&head[..wl]);
@@ -639,6 +661,25 @@ mod tests {
         assert_eq!(lm.junction("尽快回复", "你", 8.0), q(15.85));
         assert_eq!(lm.junction("尽快", "回复你", 8.0), 0.0);
         assert_eq!(lm.junction("我会尽快回", "复你", 8.0), q(15.85));
+    }
+
+    #[test]
+    fn wide_junction_uses_one_plus_three_and_three_plus_one() {
+        let lm = Collocations::build([
+            ("交物业费".to_string(), 16.8),
+            ("下周再排".to_string(), 15.0),
+            ("叫物业".to_string(), 13.6),
+        ]);
+        let lm = Collocations::from_bytes(&lm.to_bytes()).unwrap();
+        let q = |v: f32| dequantize(quantize(v)) - 8.0;
+        // 1 字上文 + 3 字词头：旧窗口（最多 2 字词头）命不中
+        assert_eq!(lm.junction("明天记得交", "物业费", 8.0), 0.0);
+        assert_eq!(lm.junction_wide("明天记得交", "物业费", 8.0), q(16.8));
+        // 3 字上文 + 1 字词头：旧窗口（最多 2 字上文）命不中
+        assert_eq!(lm.junction("下周再", "排气", 8.0), 0.0);
+        assert_eq!(lm.junction_wide("下周再", "排气", 8.0), q(15.0));
+        // 3+2 会超过 4 字键，跳过；不存在的片段不贡献分值
+        assert_eq!(lm.junction_wide("下周再", "排期", 8.0), q(15.0));
     }
 
     #[test]

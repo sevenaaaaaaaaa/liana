@@ -55,8 +55,25 @@ const SINGLE_CHAR_ASSEMBLY_PENALTY: f64 = 5.0;
 const JIANPIN_PRIOR_BONUS: f64 = 1.5;
 /// 整句解码每个位置保留的路径数（按「到此为止的整句文本」区分）。
 const BEAM: usize = 8;
+
+fn beam_width() -> usize {
+    static VALUE: OnceLock<usize> = OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var("LIANA_BEAM")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n: &usize| *n > 0)
+            .unwrap_or(BEAM)
+    })
+}
 /// 有搭配模型时，每个读音参与竞争的同音词数（没有模型时只取最高的一个，和纯词频一致）。
-const LM_HOMOPHONES: usize = 4;
+/// 4 太窄：`jiao` 按词频前四只有「叫较教脚」，常用动词「交」排第 5；`ding` 的「订」
+/// 也排第 5；`zhang` 的「涨」排第 6——都在轮到上下文模型评分前就被词频剪掉了。
+/// 取 6 覆盖到「涨」，又不把第 7 名以后（如 `ji` 的「既」）放进剪枝后的移动端模型里添乱。
+const LM_HOMOPHONES: usize = 6;
+/// 是否用满 4 字窗口的全部切分（1+3 / 3+1）；关闭则退回旧 2+2。
+/// 旧 2+2 漏掉「交 + 物业费」这类 1 字上文 + 3 字词头的搭配（`交物业费` 在模型里存在）。
+const LM_WIDE_JUNCTION: bool = true;
 
 /// 搭配分超过这个值的部分才算证据（octagram 里「没搭配」与「有搭配」的分界）。
 const LM_THRESHOLD: f64 = 8.0;
@@ -83,6 +100,27 @@ fn lm_weight() -> f64 {
             .unwrap_or(LM_WEIGHT)
     })
 }
+
+fn lm_homophones() -> usize {
+    static VALUE: OnceLock<usize> = OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var("LIANA_LM_HOMOPHONES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n: &usize| *n > 0)
+            .unwrap_or(LM_HOMOPHONES)
+    })
+}
+
+fn lm_wide_junction() -> bool {
+    static VALUE: OnceLock<bool> = OnceLock::new();
+    *VALUE.get_or_init(|| {
+        std::env::var("LIANA_LM_WIDE")
+            .ok()
+            .map(|v| !matches!(v.as_str(), "0" | "false" | "no"))
+            .unwrap_or(LM_WIDE_JUNCTION)
+    })
+}
 /// 只对覆盖最好的前几条切分跑带搭配模型的完整搜索，其余切分仍用纯词频（长输入保持流畅）。
 const LM_PATHS: usize = 6;
 /// 最多给出几条不同的整句候选。
@@ -102,7 +140,8 @@ fn push_beam(beam: &mut Vec<Hyp>, cand: Hyp) {
         }
         return;
     }
-    if beam.len() < BEAM {
+    let width = beam_width();
+    if beam.len() < width {
         beam.push(cand);
         return;
     }
@@ -1045,7 +1084,8 @@ impl PinyinDecoder {
         let n = segs.len();
         let ln_z = self.dict.log_total();
         let lm = self.dict.collocations().filter(|_| rich);
-        let homophones = if lm.is_some() { LM_HOMOPHONES } else { 1 };
+        let homophones = if lm.is_some() { lm_homophones() } else { 1 };
+        let wide = lm_wide_junction();
         let mut dp: Vec<Vec<Hyp>> = vec![Vec::new(); n + 1];
         dp[0].push(Hyp::default());
         for i in 0..n {
@@ -1092,8 +1132,12 @@ impl PinyinDecoder {
                         let pass_through = entries.is_empty();
                         let bonus = match lm {
                             Some(lm) if !pass_through && !base.text.is_empty() => {
-                                lm.junction(&base.text, text, lm_threshold() as f32) as f64
-                                    * lm_weight()
+                                let evidence = if wide {
+                                    lm.junction_wide(&base.text, text, lm_threshold() as f32)
+                                } else {
+                                    lm.junction(&base.text, text, lm_threshold() as f32)
+                                };
+                                evidence as f64 * lm_weight()
                             }
                             _ => 0.0,
                         };
@@ -1753,6 +1797,24 @@ mod tests {
         assert_eq!(cands[0].text, "时候到的");
         // 另一种说法作为备选整句保留
         assert!(cands.iter().any(|c| c.text == "时候道德"));
+    }
+
+    #[test]
+    fn collocations_keep_beyond_top_four_homophones() {
+        // jiao 按词频前四只有叫/较/教/脚，交排第 5——必须留给上下文模型评分再淘汰。
+        let mut dict = Dictionary::new();
+        dict.insert("wo", "我", 50000);
+        dict.insert("jiao", "叫", 70000);
+        dict.insert("jiao", "较", 60000);
+        dict.insert("jiao", "教", 30000);
+        dict.insert("jiao", "脚", 17500);
+        dict.insert("jiao", "交", 17000);
+        dict.set_collocations(Some(Arc::new(liana_dict::lm::Collocations::build([
+            ("我交".to_string(), 20.0),
+        ]))));
+        let decode = PinyinDecoder::new(Arc::new(dict), Layout::Full);
+        let cands = decode.candidates("wojiao");
+        assert_eq!(cands[0].text, "我交");
     }
 
     fn clone_dict(d: &Dictionary) -> Dictionary {
