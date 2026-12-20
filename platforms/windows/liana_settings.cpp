@@ -1115,8 +1115,8 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, PWSTR, int show_cmd) {
     if (work.right <= work.left || work.bottom <= work.top) {
         work = RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     }
-    const int wx = work.left + (std::max)(0, (work.right - work.left - ww) / 2);
-    const int wy = work.top + (std::max)(0, (work.bottom - work.top - wh) / 2);
+    const int wx = work.left + (std::max)(0, static_cast<int>((work.right - work.left - ww) / 2));
+    const int wy = work.top + (std::max)(0, static_cast<int>((work.bottom - work.top - wh) / 2));
     g_app.hwnd = CreateWindowExW(
         0, wc.lpszClassName,
         L"\x677E\x841D\x8F93\x5165\x6CD5 \x00B7 \x8BBE\x7F6E\x4E0E\x8BCD\x5E93\x7BA1\x7406",

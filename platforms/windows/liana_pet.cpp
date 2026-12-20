@@ -786,7 +786,7 @@ RECT QuickButtonRect(int index) {
     const int row_w = step * 2 + size;  // 92
     int x0 = body.right - row_w;
     x0 = (std::max)(4, (std::min)(g_pet.win_w - row_w - 4, x0));
-    const int y0 = (std::max)(4, body.top - 38);
+    const int y0 = (std::max)(4, static_cast<int>(body.top) - 38);
     const int x = x0 + index * step;
     return RECT{x, y0, x + size, y0 + size};
 }
