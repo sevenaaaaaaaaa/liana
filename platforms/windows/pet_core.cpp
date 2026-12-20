@@ -120,6 +120,389 @@ const PetStyleSpec& FindPetStyle(const std::string& id) {
     return all[0];
 }
 
+// ---- 场景识别（前台应用名 → 场景；只看进程名，不看任何窗口/输入内容） ----
+
+namespace {
+
+std::string NormalizeAppName(const std::string& raw) {
+    std::string s = ToLowerAscii(Trim(raw));
+    const size_t slash = s.find_last_of("\\/");
+    if (slash != std::string::npos) s = s.substr(slash + 1);
+    if (s.size() > 4 && s.compare(s.size() - 4, 4, ".exe") == 0) s.resize(s.size() - 4);
+    // UWP 进程名有时带 " - " 或多余空格
+    const size_t dash = s.find(" - ");
+    if (dash != std::string::npos) s = s.substr(0, dash);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    return s;
+}
+
+bool AppIn(const std::string& app, std::initializer_list<const char*> names) {
+    for (const char* n : names) {
+        if (n && app == n) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+PetSceneKind SceneForApp(const std::string& app_name) {
+    const std::string app = NormalizeAppName(app_name);
+    if (app.empty()) return PetSceneKind::kNone;
+    if (AppIn(app, {"steam", "steamwebhelper", "epicgameslauncher", "battlenet", "riotclient",
+                    "riotclientux", "leagueclient", "league of legends", "valorant", "dota2",
+                    "cs2", "minecraft", "goggalaxy", "wegame", "genshinimpact", "yuanshen",
+                    "starrail", "ffxiv", "ffxiv_dx11", "wow", "wowclassic", "overwatch",
+                    "hearthstone", "pubg", "xgame", "nsh", "mrfz", "hyp", "launcher"})) {
+        return PetSceneKind::kGame;
+    }
+    if (AppIn(app, {"zoom", "teams", "ms-teams", "wemeetapp", "webexmsp", "txmeeting",
+                    "tencentmeeting", "wemeet", "voovmeeting"})) {
+        return PetSceneKind::kMeeting;
+    }
+    if (AppIn(app, {"code", "code - insiders", "cursors", "cursor", "windsurf", "devenv",
+                    "idea64", "idea", "pycharm64", "pycharm", "webstorm64", "webstorm",
+                    "goland64", "goland", "clion64", "clion", "rider64", "rider",
+                    "studio64", "sublime_text", "notepad++", "zed", "nvim", "vim", "emacs",
+                    "windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost",
+                    "git-bash", "mintty", "wsl", "ubuntu", "debian", "hyper", "alacritty",
+                    "wezterm", "kitty", "claude", "codex"})) {
+        return PetSceneKind::kCoding;
+    }
+    if (AppIn(app, {"figma", "photoshop", "illustrator", "blender", "krita",
+                    "clipstudiopaint", "sai", "sai2", "inkscape", "gimp-2.10", "gimp-3.0",
+                    "canva", "pixso", "mastergo", "sketch", "xd", "affinityphoto",
+                    "affinitydesigner", "lightroom", "afterfx", "premiere", "davinci resolve"})) {
+        return PetSceneKind::kDesign;
+    }
+    if (AppIn(app, {"spotify", "cloudmusic", "qqmusic", "kugou", "kuwo", "itunes",
+                    "apple music", "musicbee", "foobar2000", "lx-music-desktop", "yesplaymusic"})) {
+        return PetSceneKind::kMusic;
+    }
+    if (AppIn(app, {"vlc", "potplayermini64", "potplayermini", "potplayer", "mpv",
+                    "mpc-hc64", "mpc-be64", "wmplayer", "bilibili", "youku", "iqiyi",
+                    "qqlive", "douyin", "douyinlauncher", "netflix", "primevideo"})) {
+        return PetSceneKind::kVideo;
+    }
+    if (AppIn(app, {"wechat", "weixin", "qq", "tim", "telegram", "discord", "slack",
+                    "whatsapp", "dingtalk", "feishu", "lark", "wxwork", "dingtalklauncher"})) {
+        return PetSceneKind::kChat;
+    }
+    if (AppIn(app, {"winword", "excel", "powerpnt", "onenote", "outlook", "wps", "wpp", "et",
+                    "notepad", "obsidian", "notion", "typora", "xmind", "remnote",
+                    "thunderbird", "foxmail", "evernote", "youdaonote", "wiznote"})) {
+        return PetSceneKind::kOffice;
+    }
+    if (AppIn(app, {"kindle", "calibre", "calibre-parallel", "sumatrapdf", "foxitreader",
+                    "acrord32", "acrobat", "readest", "neatreader", "xiangzhi"})) {
+        return PetSceneKind::kReading;
+    }
+    if (AppIn(app, {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc",
+                    "360se", "360chrome", "qqbrowser", "sogouexplorer", "iexplore",
+                    "quark", "centbrowser", "maxthon"})) {
+        return PetSceneKind::kBrowse;
+    }
+    return PetSceneKind::kNone;
+}
+
+const char* SceneId(PetSceneKind scene) {
+    switch (scene) {
+        case PetSceneKind::kOffice: return "office";
+        case PetSceneKind::kCoding: return "coding";
+        case PetSceneKind::kGame: return "game";
+        case PetSceneKind::kMusic: return "music";
+        case PetSceneKind::kVideo: return "video";
+        case PetSceneKind::kChat: return "chat";
+        case PetSceneKind::kDesign: return "design";
+        case PetSceneKind::kMeeting: return "meeting";
+        case PetSceneKind::kReading: return "reading";
+        case PetSceneKind::kBrowse: return "browse";
+        default: return "none";
+    }
+}
+
+const char* SceneEmote(PetSceneKind scene) {
+    switch (scene) {
+        case PetSceneKind::kGame: return "🎮";
+        case PetSceneKind::kCoding: return "💻";
+        case PetSceneKind::kOffice: return "☕";
+        case PetSceneKind::kMusic: return "🎵";
+        case PetSceneKind::kVideo: return "🍿";
+        case PetSceneKind::kChat: return "💬";
+        case PetSceneKind::kDesign: return "🎨";
+        case PetSceneKind::kMeeting: return "🤫";
+        case PetSceneKind::kReading: return "📖";
+        default: return "";
+    }
+}
+
+bool SceneKeepsAwake(PetSceneKind scene) {
+    return scene == PetSceneKind::kGame || scene == PetSceneKind::kMusic ||
+           scene == PetSceneKind::kVideo || scene == PetSceneKind::kMeeting ||
+           scene == PetSceneKind::kDesign || scene == PetSceneKind::kReading;
+}
+
+std::string SceneLine(PetSceneKind scene, uint32_t& cursor) {
+    switch (scene) {
+        case PetSceneKind::kGame: return PickLine({"开黑吗？我来当你的队友！", "冲呀！", "这把稳了"}, cursor);
+        case PetSceneKind::kCoding: return PickLine({"写代码啦，我帮你看着 bug", "今天也要少写点 bug 哦"}, cursor);
+        case PetSceneKind::kOffice: return PickLine({"开工！我陪你", "先来杯咖啡吧"}, cursor);
+        case PetSceneKind::kMusic: return PickLine({"这首好听～", "一起摇摆！"}, cursor);
+        case PetSceneKind::kVideo: return PickLine({"看什么呢？带我一个", "爆米花准备好了"}, cursor);
+        case PetSceneKind::kDesign: return PickLine({"画得真好看", "需要灵感吗？"}, cursor);
+        case PetSceneKind::kReading: return PickLine({"我也想看～", "安静读书时间"}, cursor);
+        default: return {};
+    }
+}
+
+// ---- 桌宠互动引擎 ----
+
+const char* TapRegionId(PetTapRegion region) {
+    switch (region) {
+        case PetTapRegion::kHead: return "head";
+        case PetTapRegion::kFace: return "face";
+        case PetTapRegion::kBody: return "body";
+        case PetTapRegion::kHand: return "hand";
+        case PetTapRegion::kFeet: return "feet";
+        default: return "miss";
+    }
+}
+
+const char* TapRegionTitle(PetTapRegion region) {
+    switch (region) {
+        case PetTapRegion::kHead: return "摸头";
+        case PetTapRegion::kFace: return "戳脸";
+        case PetTapRegion::kBody: return "挠痒痒";
+        case PetTapRegion::kHand: return "击掌";
+        case PetTapRegion::kFeet: return "踩脚";
+        default: return "逗它找你";
+    }
+}
+
+std::string PetInteractionEngine::PickLine(std::initializer_list<const char*> options) {
+    return ::liana::PickLine(options, line_cursor_);
+}
+
+PetTapReaction PetInteractionEngine::Tapped(PetTapRegion region, int emotion_level, double now_secs) {
+    last_touch_secs_ = now_secs;
+    region_counts_[TapRegionId(region)] += 1;
+    taps_.erase(std::remove_if(taps_.begin(), taps_.end(),
+                               [now_secs](const TapSample& s) { return now_secs - s.at >= 8.0; }),
+                taps_.end());
+    taps_.push_back({region, now_secs});
+
+    int streak = 0;
+    for (auto it = taps_.rbegin(); it != taps_.rend(); ++it) {
+        if (it->region != region || (now_secs - it->at) >= 5.0) break;
+        ++streak;
+    }
+
+    if (high_five_until_ > 0.0 && now_secs < high_five_until_ && region == PetTapRegion::kHand) {
+        high_five_until_ = -1.0;
+        PetTapReaction r;
+        r.valid = true;
+        r.region = region;
+        r.trigger = "highfive";
+        r.line = PickLine({"耶！击掌成功！", "好默契！", "啪！✋"});
+        r.emote = "✨";
+        r.affection = 1.5;
+        r.positive = true;
+        return r;
+    }
+    if (invited_until_ > 0.0 && now_secs < invited_until_ && invited_region_ == region) {
+        invited_until_ = -1.0;
+        PetTapReaction r;
+        r.valid = true;
+        r.region = region;
+        r.trigger = region == PetTapRegion::kHand ? "highfive"
+                   : (region == PetTapRegion::kHead ? "tap_head"
+                   : (region == PetTapRegion::kFace ? "tap_face"
+                   : (region == PetTapRegion::kBody ? "tap_body" : "tap_feet")));
+        r.line = PickLine({"就是这里～", "你还记得！", "嘿嘿，最喜欢这样了"});
+        r.emote = "❤️";
+        r.affection = 1.2;
+        r.positive = true;
+        return r;
+    }
+
+    const int level = (std::max)(0, (std::min)(3, emotion_level));
+    PetTapReaction r;
+    r.valid = true;
+    r.region = region;
+    switch (region) {
+        case PetTapRegion::kHead: {
+            r.trigger = "tap_head";
+            r.positive = true;
+            if (level == 0) r.line = PickLine({"嗯…谢谢", "你好呀"});
+            else if (level == 1) r.line = PickLine({"嘿嘿～", "好舒服"});
+            else if (level == 2) r.line = PickLine({"再摸一下嘛", "最喜欢被摸头了"});
+            else r.line = PickLine({"要一直摸哦", "幸福～"});
+            break;
+        }
+        case PetTapRegion::kFace: {
+            if (streak >= 2) {
+                r.trigger = "tap_face2";
+                r.line = streak >= 3 ? "哼！脸都被戳红了" : "别戳脸啦！";
+                r.emote = "😤";
+                r.affection = -0.3;
+                r.positive = false;
+            } else {
+                r.trigger = "tap_face";
+                r.line = PickLine({"嗯？", "怎么啦？", "脸上有东西吗？"});
+                r.affection = 0.2;
+                r.positive = true;
+            }
+            break;
+        }
+        case PetTapRegion::kBody: {
+            if (streak >= 2) {
+                r.trigger = "tap_body2";
+                r.line = PickLine({"哈哈哈哈别挠了！", "投降投降！"});
+                r.affection = 0.5;
+                r.positive = true;
+            } else {
+                r.trigger = "tap_body";
+                r.line = PickLine({"好痒～", "嘻嘻"});
+                r.affection = 0.3;
+                r.positive = true;
+            }
+            break;
+        }
+        case PetTapRegion::kHand: {
+            high_five_until_ = now_secs + 3.2;
+            r.trigger = "tap_hand";
+            r.line = "击个掌！";
+            r.affection = 0.2;
+            r.positive = true;
+            break;
+        }
+        case PetTapRegion::kFeet: {
+            r.trigger = "tap_feet";
+            r.line = PickLine({"踩到我脚了！", "哎哟哟"});
+            r.positive = false;
+            break;
+        }
+        default: {
+            r.trigger = "tap_miss";
+            r.line = PickLine({"你在点哪儿呀？", "我在这儿～"});
+            r.positive = false;
+            break;
+        }
+    }
+    return r;
+}
+
+bool PetInteractionEngine::HighFiveMissed(double now_secs, PetTapReaction* out) {
+    if (!out || high_five_until_ <= 0.0 || now_secs < high_five_until_) return false;
+    high_five_until_ = -1.0;
+    PetTapReaction r;
+    r.valid = true;
+    r.region = PetTapRegion::kHand;
+    r.trigger = "highfive_miss";
+    r.line = PickLine({"哼，不跟我击掌…", "手都举酸了"});
+    r.affection = -0.2;
+    r.positive = false;
+    *out = r;
+    return true;
+}
+
+bool PetInteractionEngine::HasFavorite() const {
+    int total = 0;
+    for (const auto& kv : region_counts_) {
+        if (kv.first != "miss") total += kv.second;
+    }
+    if (total < 10) return false;
+    for (const auto& kv : region_counts_) {
+        if (kv.first != "miss" && kv.second > 0) return true;
+    }
+    return false;
+}
+
+PetTapRegion PetInteractionEngine::FavoriteRegion() const {
+    if (!HasFavorite()) return PetTapRegion::kMiss;
+    const char* best_key = nullptr;
+    int best_count = -1;
+    for (const auto& kv : region_counts_) {
+        if (kv.first == "miss") continue;
+        if (kv.second > best_count) {
+            best_count = kv.second;
+            best_key = kv.first.c_str();
+        }
+    }
+    if (!best_key) return PetTapRegion::kMiss;
+    const std::string key(best_key);
+    if (key == "head") return PetTapRegion::kHead;
+    if (key == "face") return PetTapRegion::kFace;
+    if (key == "body") return PetTapRegion::kBody;
+    if (key == "hand") return PetTapRegion::kHand;
+    if (key == "feet") return PetTapRegion::kFeet;
+    return PetTapRegion::kMiss;
+}
+
+bool PetInteractionEngine::Invite(double now_secs, PetTapReaction* out) {
+    if (!out) return false;
+    if (last_invite_secs_ > -1e8 && (now_secs - last_invite_secs_) < 1200.0) return false;
+    if (!HasFavorite()) return false;
+    const PetTapRegion region = FavoriteRegion();
+    if (region == PetTapRegion::kMiss) return false;
+    last_invite_secs_ = now_secs;
+    invited_region_ = region;
+    invited_until_ = now_secs + 8.0;
+    if (region == PetTapRegion::kHand) high_five_until_ = now_secs + 8.0;
+
+    PetTapReaction r;
+    r.valid = true;
+    r.region = region;
+    r.positive = true;
+    r.emote = "🥺";
+    switch (region) {
+        case PetTapRegion::kHead: r.trigger = "invite"; r.line = "摸摸头？"; break;
+        case PetTapRegion::kFace: r.trigger = "invite"; r.line = "要不要戳戳我的脸～"; break;
+        case PetTapRegion::kBody: r.trigger = "invite"; r.line = "来挠挠我呀"; break;
+        case PetTapRegion::kHand: r.trigger = "tap_hand"; r.line = "击个掌？"; break;
+        case PetTapRegion::kFeet: r.trigger = "invite"; r.line = "我脚不疼了，再来？"; break;
+        default: return false;
+    }
+    *out = r;
+    return true;
+}
+
+void PetInteractionEngine::Forget() {
+    region_counts_.clear();
+    taps_.clear();
+    high_five_until_ = -1.0;
+    invited_region_ = PetTapRegion::kMiss;
+    invited_until_ = -1.0;
+}
+
+std::string PetInteractionEngine::SerializeIni() const {
+    std::ostringstream oss;
+    oss << "# Liana Pet Interaction Memory (region counts only, no content)\n";
+    for (const auto& kv : region_counts_) {
+        oss << "region_" << kv.first << "=" << kv.second << "\n";
+    }
+    return oss.str();
+}
+
+void PetInteractionEngine::LoadIni(const std::string& content) {
+    region_counts_.clear();
+    std::istringstream iss(content);
+    std::string line;
+    while (std::getline(iss, line)) {
+        const std::string t = Trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        const size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = ToLowerAscii(Trim(t.substr(0, eq)));
+        const std::string v = Trim(t.substr(eq + 1));
+        if (k.rfind("region_", 0) == 0) {
+            int n = 0;
+            if (std::sscanf(v.c_str(), "%d", &n) == 1 && n >= 0) {
+                region_counts_[k.substr(7)] = n;
+            }
+        }
+    }
+}
+
 // ---- PetStatsTracker ----
 
 void PetStatsTracker::TouchActivity(PetDayStats& day, double now_secs) {
@@ -258,13 +641,58 @@ void PetEmotionEngine::ApplyDailyDecay(const std::string& today_key) {
         const int prev_s = ParseDaySerial(last_day_);
         const int cur_s = ParseDaySerial(today_key);
         if (prev_s >= 0 && cur_s > prev_s) {
-            const int missed = cur_s - prev_s - 1;
-            if (missed > 0) {
-                Adjust(-static_cast<double>(missed) * 1.5);
+            const int days = cur_s - prev_s;
+            if (days > 1) {
+                const double floor = (std::min)(affection_, 20.0);
+                SetAffection((std::max)(floor, affection_ - static_cast<double>(days - 1) * 3.0));
             }
         }
     }
     last_day_ = today_key;
+}
+
+void PetEmotionEngine::Reward(double delta) {
+    Adjust(delta);
+}
+
+void PetEmotionEngine::OnCommitted(const std::string& day_key) {
+    if (day_key.empty()) return;
+    if (typing_day_ != day_key) {
+        typing_day_ = day_key;
+        typing_gained_ = 0.0;
+    }
+    if (typing_gained_ >= 5.0 - 1e-9) return;
+    typing_gained_ += 0.05;
+    Adjust(0.05);
+}
+
+PetReaction PetEmotionEngine::OnTick(bool typing_recently,
+                                     int hour,
+                                     const std::string& today_key,
+                                     double now_secs) {
+    if (!typing_recently) return {};
+    if ((hour >= 23 || hour < 4) && !today_key.empty() && night_noticed_ != today_key) {
+        night_noticed_ = today_key;
+        PetReaction r;
+        r.valid = true;
+        r.trigger = "night";
+        r.emote = "🌙";
+        r.line = PickLine({"很晚了，早点睡吧", "熬夜对身体不好哦", "我都困了…你也早点休息"}, line_cursor_);
+        r.proactive = true;
+        return r;
+    }
+    if (last_touch_secs_ > -1e8 && (now_secs - last_touch_secs_) > 45.0 * 60.0 &&
+        Ready("lonely", 45.0 * 60.0, now_secs)) {
+        Adjust(-1.0);
+        PetReaction r;
+        r.valid = true;
+        r.trigger = "lonely";
+        r.emote = "💧";
+        r.line = PickLine({"你都好久没理我了…", "陪我玩一会儿嘛", "是不是把我忘了"}, line_cursor_);
+        r.proactive = true;
+        return r;
+    }
+    return {};
 }
 
 bool PetEmotionEngine::Ready(const std::string& key, double cooldown_secs, double now_secs) {
@@ -378,12 +806,13 @@ PetReaction PetEmotionEngine::OnStared(double now_secs) {
 }
 
 PetReaction PetEmotionEngine::OnBreakReminder(double continuous_secs, double now_secs) {
-    if (continuous_secs < 45.0 * 60.0 || !Ready("break", 45.0 * 60.0, now_secs)) return {};
+    const double limit = static_cast<double>(kPetBreakMinutes) * 60.0;
+    if (continuous_secs < limit || !Ready("break", limit, now_secs)) return {};
     PetReaction r;
     r.valid = true;
     r.trigger = "break";
     r.emote = "☕";
-    r.line = PickLine({"连续打字 45 分钟啦，站起来伸个懒腰吧～", "眼睛辛苦了，远眺休息一下呀"}, line_cursor_);
+    r.line = PickLine({"连续打字 50 分钟啦，站起来伸个懒腰吧～", "眼睛辛苦了，远眺休息一下呀"}, line_cursor_);
     r.proactive = true;
     return r;
 }
@@ -404,6 +833,9 @@ std::string PetEmotionEngine::SerializeIni() const {
     oss << "# Liana Pet Emotion State\n";
     oss << "affection=" << static_cast<int>(std::round(affection_ * 10.0)) << "\n";
     oss << "last_day=" << last_day_ << "\n";
+    oss << "typing_day=" << typing_day_ << "\n";
+    oss << "typing_gained=" << static_cast<int>(std::round(typing_gained_ * 1000.0)) << "\n";
+    oss << "night_noticed=" << night_noticed_ << "\n";
     return oss.str();
 }
 
@@ -424,6 +856,15 @@ void PetEmotionEngine::LoadIni(const std::string& content) {
             }
         } else if (k == "last_day") {
             last_day_ = v;
+        } else if (k == "typing_day") {
+            typing_day_ = v;
+        } else if (k == "typing_gained") {
+            int milli = 0;
+            if (std::sscanf(v.c_str(), "%d", &milli) == 1) {
+                typing_gained_ = (std::max)(0.0, (std::min)(5.0, static_cast<double>(milli) / 1000.0));
+            }
+        } else if (k == "night_noticed") {
+            night_noticed_ = v;
         }
     }
 }
@@ -738,7 +1179,65 @@ PetChatReply PetChatBrain::Reply(const std::string& message_utf8,
         cfg.pet_break_reminder = wants_on && !wants_off;
         reply.config_changed = true;
         reply.trigger = "chat";
-        reply.text = cfg.pet_break_reminder ? "收到，连打 45 分钟会提醒你喝水伸懒腰" : "好，休息提醒关掉了，不过还是要注意护眼哦";
+        reply.text = cfg.pet_break_reminder ? "收到，连打 50 分钟会提醒你喝水伸懒腰" : "好，休息提醒关掉了，不过还是要注意护眼哦";
+        return reply;
+    }
+    if (ContainsAny(t, {"走过来", "跟着我走", "跟我走"})) {
+        cfg.pet_follow_walk = !wants_off;
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        reply.text = cfg.pet_follow_walk ? "好，鼠标停在远处我就走过去找你～" : "好，我待在原地看着你";
+        return reply;
+    }
+    if (ContainsAny(t, {"场景", "道具"})) {
+        if (ContainsAny(t, {"道具"})) {
+            cfg.pet_scene_props = wants_on && !wants_off;
+            reply.text = cfg.pet_scene_props ? "好呀，场景里会把道具也摆出来" : "好，只让角色自己表演，不摆道具";
+        } else {
+            cfg.pet_scenes = wants_on && !wants_off;
+            reply.text = cfg.pet_scenes ? "场景跟随打开啦：打游戏 / 写代码 / 听歌时我会摆出对应样子" : "好，不再跟着应用换场景了";
+        }
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        return reply;
+    }
+    if (ContainsAny(t, {"入场", "离场", "动画"})) {
+        cfg.pet_entrance = wants_on && !wants_off;
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        reply.text = cfg.pet_entrance ? "入场 / 离场动画打开啦" : "好，出场直接出现，不播动画了";
+        return reply;
+    }
+    if (ContainsAny(t, {"放大", "大一点", "变大", "太小"})) {
+        cfg.pet_zoom = (std::min)(1.5, cfg.pet_zoom + 0.1);
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        char buf[96]{};
+        std::snprintf(buf, sizeof(buf), "变大啦，现在大小 %d%%", static_cast<int>(std::round(cfg.pet_zoom * 100.0)));
+        reply.text = buf;
+        return reply;
+    }
+    if (ContainsAny(t, {"缩小", "小一点", "变小", "太大"})) {
+        cfg.pet_zoom = (std::max)(0.05, cfg.pet_zoom - 0.1);
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        char buf[96]{};
+        std::snprintf(buf, sizeof(buf), "缩小啦，现在大小 %d%%", static_cast<int>(std::round(cfg.pet_zoom * 100.0)));
+        reply.text = buf;
+        return reply;
+    }
+    if (ContainsAny(t, {"半身"})) {
+        cfg.pet_framing = "bust";
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        reply.text = "画幅切成半身啦～";
+        return reply;
+    }
+    if (ContainsAny(t, {"全身"})) {
+        cfg.pet_framing = "full";
+        reply.config_changed = true;
+        reply.trigger = "chat";
+        reply.text = "画幅切回全身啦～";
         return reply;
     }
 

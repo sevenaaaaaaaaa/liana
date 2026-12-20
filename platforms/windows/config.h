@@ -37,9 +37,16 @@ struct LianaConfig {
     bool pet_quiet = false;               // 安静模式（只做动作与表情，不主动冒泡说话）
     bool pet_follow_mouse = true;         // 目光跟随鼠标
     bool pet_roam = true;                 // 空闲时偶尔溜达
-    bool pet_break_reminder = true;       // 连续打字 45 分钟休息提醒
+    bool pet_break_reminder = true;       // 连续打字 50 分钟休息提醒
     std::string pet_style = "moss";       // moss / sakura / amber / obsidian
-    int pet_size = 132;                   // 88..200 px
+    std::string pet_pack;                 // 自定义图片形象包 id（空 = 使用内置矢量形象）
+    int pet_size = 132;                   // 88..200 px（基准尺寸，实际再乘 pet_zoom）
+    double pet_zoom = 1.0;                // 5%..150% 无级缩放（对齐 macOS PetWindow）
+    std::string pet_framing = "full";     // full 全身 / bust 半身
+    bool pet_scenes = true;               // 场景跟随前台应用（游戏/写代码/听歌…）
+    bool pet_scene_props = false;         // 显示场景道具（默认只让角色自己表演）
+    bool pet_entrance = true;             // 入场 / 离场动画
+    bool pet_follow_walk = false;         // 鼠标停在远处时走过去
     int pet_x = -1;                       // -1 表示自动停靠工作区右下角
     int pet_y = -1;
 
@@ -86,6 +93,7 @@ std::string GetAiModelsDirUtf8();
 std::string GetOpenFlowConfigPathUtf8();
 std::string GetPetLinkConfigPathUtf8();
 std::string GetPetLinkInboxDirUtf8();
+std::string GetPetPluginsDirUtf8();
 bool EnsureDirectoryExistsUtf8(const std::string& dir_utf8);
 uint64_t GetFileWriteTimeTicksUtf8(const std::string& path_utf8);
 std::string GetModuleDirUtf8(void* hmodule);

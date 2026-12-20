@@ -84,8 +84,8 @@ void CLianaEditSession::ClearDisplayAttribute(TfEditCookie ec, ITfRange* range) 
     }
 }
 
-void CLianaEditSession::CaptureCaretRect(TfEditCookie ec, ITfRange* range) {
-    if (!context_ || !range || !cb_.out_caret_rect || !cb_.out_has_caret_rect) return;
+bool CLianaEditSession::CaptureCaretRect(TfEditCookie ec, ITfRange* range) {
+    if (!context_ || !range || !cb_.out_caret_rect || !cb_.out_has_caret_rect) return false;
     ITfContextView* view = nullptr;
     if (SUCCEEDED(context_->GetActiveView(&view)) && view) {
         RECT rc{};
@@ -94,10 +94,13 @@ void CLianaEditSession::CaptureCaretRect(TfEditCookie ec, ITfRange* range) {
             if (rc.left != 0 || rc.top != 0 || rc.right != 0 || rc.bottom != 0) {
                 *cb_.out_caret_rect = rc;
                 *cb_.out_has_caret_rect = true;
+                view->Release();
+                return true;
             }
         }
         view->Release();
     }
+    return false;
 }
 
 HRESULT CLianaEditSession::StartCompositionIfNeeded(TfEditCookie ec) {
@@ -161,10 +164,10 @@ STDMETHODIMP CLianaEditSession::DoEditSession(TfEditCookie ec) {
             if (SUCCEEDED(comp->GetRange(&range)) && range) {
                 range->SetText(ec, 0, text_.c_str(), static_cast<LONG>(text_.size()));
                 ApplyDisplayAttribute(ec, range);
-                CaptureCaretRect(ec, range);
 
-                // 光标停在预编辑串末端
+                // 光标停在预编辑串末端；候选窗锚点取真实插入光标，而不是整段预编辑范围。
                 ITfRange* caret_range = nullptr;
+                bool captured = false;
                 if (SUCCEEDED(range->Clone(&caret_range)) && caret_range) {
                     caret_range->Collapse(ec, TF_ANCHOR_END);
                     TF_SELECTION sel{};
@@ -172,8 +175,10 @@ STDMETHODIMP CLianaEditSession::DoEditSession(TfEditCookie ec) {
                     sel.style.ase = TF_AE_NONE;
                     sel.style.fInterimChar = FALSE;
                     context_->SetSelection(ec, 1, &sel);
+                    captured = CaptureCaretRect(ec, caret_range);
                     caret_range->Release();
                 }
+                if (!captured) CaptureCaretRect(ec, range);
                 range->Release();
             }
             return S_OK;
@@ -230,7 +235,14 @@ STDMETHODIMP CLianaEditSession::DoEditSession(TfEditCookie ec) {
             ULONG fetched = 0;
             if (SUCCEEDED(context_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) &&
                 fetched > 0 && sel.range) {
-                CaptureCaretRect(ec, sel.range);
+                ITfRange* caret_range = nullptr;
+                bool captured = false;
+                if (SUCCEEDED(sel.range->Clone(&caret_range)) && caret_range) {
+                    caret_range->Collapse(ec, TF_ANCHOR_END);
+                    captured = CaptureCaretRect(ec, caret_range);
+                    caret_range->Release();
+                }
+                if (!captured) CaptureCaretRect(ec, sel.range);
                 sel.range->Release();
             }
             return S_OK;

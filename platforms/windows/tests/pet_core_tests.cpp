@@ -75,6 +75,26 @@ void TestConfigPetRoundtrip() {
     liana::LianaConfig bad = liana::ParseConfigIni("pet_style=unknown\npet_size=999\n");
     EXPECT(bad.pet_style == "moss");
     EXPECT(bad.pet_size == 200);
+
+    // 与 macOS 对齐的桌宠扩展配置：缩放 / 画幅 / 场景 / 入场 / 跟随
+    liana::LianaConfig ext = liana::ParseConfigIni(
+        "pet_zoom=1.25\npet_framing=bust\npet_scenes=0\npet_scene_props=1\n"
+        "pet_entrance=0\npet_follow_walk=1\npet_pack=my-pack\n");
+    EXPECT(ext.pet_zoom > 1.24 && ext.pet_zoom < 1.26);
+    EXPECT(ext.pet_framing == "bust");
+    EXPECT(!ext.pet_scenes);
+    EXPECT(ext.pet_scene_props);
+    EXPECT(!ext.pet_entrance);
+    EXPECT(ext.pet_follow_walk);
+    EXPECT(ext.pet_pack == "my-pack");
+    const liana::LianaConfig rt = liana::ParseConfigIni(liana::SerializeConfigIni(ext));
+    EXPECT(rt.pet_zoom > 1.24 && rt.pet_zoom < 1.26);
+    EXPECT(rt.pet_framing == "bust");
+    EXPECT(!rt.pet_scenes && rt.pet_scene_props && !rt.pet_entrance && rt.pet_follow_walk);
+    EXPECT(rt.pet_pack == "my-pack");
+    const liana::LianaConfig clamped = liana::ParseConfigIni("pet_zoom=9\npet_framing=weird\n");
+    EXPECT(clamped.pet_zoom == 1.5);
+    EXPECT(clamped.pet_framing == "full");
 }
 
 void TestPetStylesCatalog() {
@@ -157,7 +177,9 @@ void TestEmotionEngine() {
     const auto welcome = emo.OnResumed(700.0, 800.0);
     EXPECT(welcome.valid && welcome.trigger == "welcome");
 
-    const auto brk = emo.OnBreakReminder(46.0 * 60.0, 3000.0);
+    const auto brk_early = emo.OnBreakReminder(46.0 * 60.0, 3000.0);
+    EXPECT(!brk_early.valid);
+    const auto brk = emo.OnBreakReminder(51.0 * 60.0, 3000.0);
     EXPECT(brk.valid && brk.trigger == "break");
 
     // 持久化 + 缺席 3 天衰减
@@ -264,6 +286,133 @@ void TestGazeGateIdleThrottle() {
     EXPECT(!active.idle_throttled && active.recommended_fps == 30);
 }
 
+
+void TestSceneDetection() {
+    EXPECT(liana::SceneForApp("C:\\Program Files\\Steam\\steam.exe") == liana::PetSceneKind::kGame);
+    EXPECT(liana::SceneForApp("CODE.EXE") == liana::PetSceneKind::kCoding);
+    EXPECT(liana::SceneForApp("WeChat.exe") == liana::PetSceneKind::kChat);
+    EXPECT(liana::SceneForApp("WINWORD.EXE") == liana::PetSceneKind::kOffice);
+    EXPECT(liana::SceneForApp("Spotify.exe") == liana::PetSceneKind::kMusic);
+    EXPECT(liana::SceneForApp("vlc.exe") == liana::PetSceneKind::kVideo);
+    EXPECT(liana::SceneForApp("Photoshop.exe") == liana::PetSceneKind::kDesign);
+    EXPECT(liana::SceneForApp("ms-teams.exe") == liana::PetSceneKind::kMeeting);
+    EXPECT(liana::SceneForApp("SumatraPDF.exe") == liana::PetSceneKind::kReading);
+    EXPECT(liana::SceneForApp("msedge.exe") == liana::PetSceneKind::kBrowse);
+    EXPECT(liana::SceneForApp("") == liana::PetSceneKind::kNone);
+    EXPECT(std::string(liana::SceneId(liana::PetSceneKind::kCoding)) == "coding");
+    EXPECT(liana::SceneKeepsAwake(liana::PetSceneKind::kGame));
+    EXPECT(!liana::SceneKeepsAwake(liana::PetSceneKind::kOffice));
+    uint32_t cursor = 0;
+    EXPECT(!liana::SceneLine(liana::PetSceneKind::kCoding, cursor).empty());
+    EXPECT(liana::SceneLine(liana::PetSceneKind::kNone, cursor).empty());
+}
+
+void TestInteractionEngine() {
+    liana::PetInteractionEngine eng;
+    EXPECT(!eng.HasFavorite());
+    // 摸头 / 击掌 / 击掌超时 / 连续戳脸
+    auto head = eng.Tapped(liana::PetTapRegion::kHead, 2, 10.0);
+    EXPECT(head.valid && head.trigger == "tap_head" && head.positive && !head.line.empty());
+    auto hand = eng.Tapped(liana::PetTapRegion::kHand, 2, 11.0);
+    EXPECT(hand.valid && hand.trigger == "tap_hand");
+    auto hi = eng.Tapped(liana::PetTapRegion::kHand, 2, 12.0);
+    EXPECT(hi.valid && hi.trigger == "highfive" && hi.emote == "✨" && hi.affection > 0.0);
+    auto hand2 = eng.Tapped(liana::PetTapRegion::kHand, 2, 20.0);
+    EXPECT(hand2.valid && hand2.trigger == "tap_hand");
+    liana::PetTapReaction missed;
+    EXPECT(!eng.HighFiveMissed(22.0, &missed));
+    EXPECT(eng.HighFiveMissed(24.0, &missed));
+    EXPECT(missed.valid && missed.trigger == "highfive_miss" && !missed.positive);
+
+    auto face1 = eng.Tapped(liana::PetTapRegion::kFace, 1, 30.0);
+    auto face2 = eng.Tapped(liana::PetTapRegion::kFace, 1, 30.5);
+    EXPECT(face1.trigger == "tap_face");
+    EXPECT(face2.trigger == "tap_face2" && face2.emote == "😤" && face2.affection < 0.0);
+
+    // 累计 10 次非 miss 互动后产生最常互动部位与主动邀请
+    for (int i = 0; i < 10; ++i) {
+        (void)eng.Tapped(liana::PetTapRegion::kHead, 2, 100.0 + i);
+    }
+    EXPECT(eng.HasFavorite());
+    EXPECT(eng.FavoriteRegion() == liana::PetTapRegion::kHead);
+    liana::PetTapReaction invite;
+    EXPECT(eng.Invite(200.0, &invite));
+    EXPECT(invite.valid && invite.positive && invite.region == liana::PetTapRegion::kHead);
+    liana::PetTapReaction invited_tap = eng.Tapped(liana::PetTapRegion::kHead, 2, 201.0);
+    EXPECT(invited_tap.valid && invited_tap.trigger == "tap_head" && invited_tap.positive && !invited_tap.line.empty());
+    // 邀请有 20 分钟冷却
+    liana::PetTapReaction invite2;
+    EXPECT(!eng.Invite(300.0, &invite2));
+
+    // 持久化与遗忘
+    const std::string ini = eng.SerializeIni();
+    liana::PetInteractionEngine loaded;
+    loaded.LoadIni(ini);
+    EXPECT(loaded.HasFavorite());
+    EXPECT(loaded.FavoriteRegion() == liana::PetTapRegion::kHead);
+    eng.Forget();
+    EXPECT(!eng.HasFavorite());
+    EXPECT(std::string(liana::TapRegionTitle(liana::PetTapRegion::kHand)) == "击掌");
+}
+
+void TestEmotionMacParity() {
+    liana::PetEmotionEngine emo;
+    const double before = emo.Affection();
+    emo.OnCommitted("2026-12-19");
+    EXPECT(emo.Affection() > before);
+    // 每天打字奖励封顶 +5
+    for (int i = 0; i < 300; ++i) emo.OnCommitted("2026-12-19");
+    EXPECT(emo.Affection() <= before + 5.0 + 1e-6);
+    // 第二天重新累计
+    const double day1 = emo.Affection();
+    emo.OnCommitted("2026-12-20");
+    EXPECT(emo.Affection() > day1);
+
+    // 深夜提醒只触发一次 / 每晚
+    liana::PetEmotionEngine night;
+    auto n1 = night.OnTick(true, 23, "night-1", 10.0);
+    EXPECT(n1.valid && n1.trigger == "night" && n1.proactive);
+    auto n2 = night.OnTick(true, 23, "night-1", 20.0);
+    EXPECT(!n2.valid);
+    auto n3 = night.OnTick(true, 1, "night-2", 30.0);
+    EXPECT(n3.valid && n3.trigger == "night");
+
+    // 冷落 >45 分钟提醒一次并掉好感
+    liana::PetEmotionEngine lonely;
+    lonely.OnTouched(100.0);
+    bool saw_lonely = false;
+    for (int i = 0; i < 50; ++i) {
+        const auto one = lonely.OnTick(true, 14, "day", 101.0 + i * 60.0);
+        if (one.valid && one.trigger == "lonely") {
+            saw_lonely = true;
+            break;
+        }
+    }
+    EXPECT(saw_lonely);
+    const double after_lonely = lonely.Affection();
+    auto again = lonely.OnTick(true, 14, "day", 4000.0);
+    EXPECT(!(again.valid && again.trigger == "lonely"));
+    EXPECT(after_lonely < 50.0);
+}
+
+void TestChatBrainMacParity() {
+    liana::LianaConfig cfg;
+    liana::PetStatsTracker stats;
+    liana::PetEmotionEngine emo;
+    auto z = liana::PetChatBrain::Reply("大一点", cfg, stats, emo, "2026-12-19", "2026-12-19 20:40");
+    EXPECT(z.config_changed && cfg.pet_zoom > 1.0);
+    auto s = liana::PetChatBrain::Reply("半身", cfg, stats, emo, "2026-12-19", "2026-12-19 20:40");
+    EXPECT(s.config_changed && cfg.pet_framing == "bust");
+    auto sc = liana::PetChatBrain::Reply("关掉场景", cfg, stats, emo, "2026-12-19", "2026-12-19 20:40");
+    EXPECT(sc.config_changed && !cfg.pet_scenes);
+    auto fw = liana::PetChatBrain::Reply("走过来", cfg, stats, emo, "2026-12-19", "2026-12-19 20:40");
+    EXPECT(fw.config_changed && cfg.pet_follow_walk);
+    auto en = liana::PetChatBrain::Reply("打开入场动画", cfg, stats, emo, "2026-12-19", "2026-12-19 20:40");
+    EXPECT(en.config_changed && cfg.pet_entrance);
+    auto br = liana::PetChatBrain::Reply("打开休息提醒", cfg, stats, emo, "2026-12-19", "2026-12-19 20:40");
+    EXPECT(br.config_changed && br.text.find("50") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -275,6 +424,10 @@ int main() {
     TestKeyObserverReactions();
     TestChatBrainNaturalLanguagePrefs();
     TestGazeGateIdleThrottle();
+    TestSceneDetection();
+    TestInteractionEngine();
+    TestEmotionMacParity();
+    TestChatBrainMacParity();
 
     std::cout << "Windows Pet Core tests: passed=" << g_passed << " failed=" << g_failed << "\n";
     return g_failed == 0 ? 0 : 1;

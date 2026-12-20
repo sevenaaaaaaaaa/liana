@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "candidate_layout.h"
 #include "edit_session.h"
 #include "theme_palette.h"
 
@@ -195,18 +196,10 @@ void CandidateWindow::PositionNearRect(HWND hwnd, int w, int h, const RECT& anch
     }
 
     const int gap = MulDiv(6, GetWindowDpi(hwnd), 96);
-    int x = anchor.left;
-    int y = anchor.bottom + gap;
-
-    if (y + h > work.bottom && above_fallback) {
-        y = anchor.top - h - gap;
-    }
-    if (x + w > work.right) x = work.right - w - gap;
-    if (x < work.left) x = work.left + gap;
-    if (y < work.top) y = work.top + gap;
-    if (y + h > work.bottom) y = work.bottom - h - gap;
-
-    SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const LayRect lay_anchor{anchor.left, anchor.top, anchor.right, anchor.bottom};
+    const LayRect lay_work{work.left, work.top, work.right, work.bottom};
+    const LayPoint pos = PlaceNearCaret(lay_anchor, w, h, lay_work, gap, above_fallback);
+    SetWindowPos(hwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 void CandidateWindow::Update(const CandidateViewModel& vm, const LianaConfig& cfg, const RECT& caret_rect) {
@@ -218,8 +211,19 @@ void CandidateWindow::Update(const CandidateViewModel& vm, const LianaConfig& cf
         return;
     }
 
+    // 候选窗最大宽度不超过当前屏幕工作区，避免超长候选把整窗撑出屏幕。
+    POINT anchor_pt{caret_rect.left, caret_rect.bottom};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    const HMONITOR mon = MonitorFromPoint(anchor_pt, MONITOR_DEFAULTTONEAREST);
+    int max_w = 0;
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        const int gap = MulDiv(6, GetWindowDpi(hwnd_cand_), 96);
+        max_w = (std::max)(MulDiv(120, GetWindowDpi(hwnd_cand_), 96),
+                           static_cast<int>(mi.rcWork.right - mi.rcWork.left - gap * 2));
+    }
     int w = 0, h = 0;
-    MeasureAndLayout(&w, &h);
+    MeasureAndLayout(&w, &h, max_w);
     cand_w_ = w;
     cand_h_ = h;
     PositionNearRect(hwnd_cand_, w, h, caret_rect, true);
@@ -254,7 +258,7 @@ void CandidateWindow::ShowToast(const std::string& utf8_text, const LianaConfig&
     SetTimer(hwnd_toast_, kTimerToastHide, 1400, nullptr);
 }
 
-void CandidateWindow::MeasureAndLayout(int* out_w, int* out_h) {
+void CandidateWindow::MeasureAndLayout(int* out_w, int* out_h, int max_w) {
     hit_boxes_.clear();
     const int dpi = GetWindowDpi(hwnd_cand_);
     const float scale = static_cast<float>(dpi) / 96.0f;
@@ -382,6 +386,7 @@ void CandidateWindow::MeasureAndLayout(int* out_w, int* out_h) {
 
     *out_w = (std::max)(static_cast<int>(std::ceil(content_w + pad_x * 2.0f)),
                       static_cast<int>(std::ceil(120.0f * scale)));
+    if (max_w > 0 && *out_w > max_w) *out_w = max_w;
     *out_h = static_cast<int>(std::ceil(content_bottom + pad_y));
 }
 

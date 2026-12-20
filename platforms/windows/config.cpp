@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
@@ -40,6 +41,14 @@ bool ParseBool(const std::string& v, bool fallback) {
 int ParseInt(const std::string& v, int fallback) {
     try {
         return std::stoi(Trim(v));
+    } catch (...) {
+        return fallback;
+    }
+}
+
+double ParseDouble(const std::string& v, double fallback) {
+    try {
+        return std::stod(Trim(v));
     } catch (...) {
         return fallback;
     }
@@ -87,6 +96,9 @@ void ClampConfig(LianaConfig& cfg) {
     }
     if (cfg.pet_size < 88) cfg.pet_size = 88;
     if (cfg.pet_size > 200) cfg.pet_size = 200;
+    if (!(cfg.pet_zoom >= 0.05)) cfg.pet_zoom = 1.0;
+    if (cfg.pet_zoom > 1.5) cfg.pet_zoom = 1.5;
+    if (cfg.pet_framing != "bust") cfg.pet_framing = "full";
     if (cfg.voice_interpret_lang != "en" && cfg.voice_interpret_lang != "ja") {
         cfg.voice_interpret_lang = "off";
     }
@@ -132,7 +144,14 @@ LianaConfig ParseConfigIni(const std::string& content) {
         else if (key == "pet_roam") cfg.pet_roam = ParseBool(val, cfg.pet_roam);
         else if (key == "pet_break_reminder") cfg.pet_break_reminder = ParseBool(val, cfg.pet_break_reminder);
         else if (key == "pet_style") cfg.pet_style = ToLowerAscii(val);
+        else if (key == "pet_pack") cfg.pet_pack = val;
         else if (key == "pet_size") cfg.pet_size = ParseInt(val, cfg.pet_size);
+        else if (key == "pet_zoom") cfg.pet_zoom = ParseDouble(val, cfg.pet_zoom);
+        else if (key == "pet_framing") cfg.pet_framing = ToLowerAscii(val);
+        else if (key == "pet_scenes") cfg.pet_scenes = ParseBool(val, cfg.pet_scenes);
+        else if (key == "pet_scene_props") cfg.pet_scene_props = ParseBool(val, cfg.pet_scene_props);
+        else if (key == "pet_entrance") cfg.pet_entrance = ParseBool(val, cfg.pet_entrance);
+        else if (key == "pet_follow_walk") cfg.pet_follow_walk = ParseBool(val, cfg.pet_follow_walk);
         else if (key == "pet_x") cfg.pet_x = ParseInt(val, cfg.pet_x);
         else if (key == "pet_y") cfg.pet_y = ParseInt(val, cfg.pet_y);
         else if (key == "clipboard_history_enabled") cfg.clipboard_history_enabled = ParseBool(val, cfg.clipboard_history_enabled);
@@ -176,7 +195,18 @@ std::string SerializeConfigIni(const LianaConfig& in_cfg) {
     oss << "pet_roam=" << (cfg.pet_roam ? "1" : "0") << "\n";
     oss << "pet_break_reminder=" << (cfg.pet_break_reminder ? "1" : "0") << "\n";
     oss << "pet_style=" << cfg.pet_style << "\n";
+    oss << "pet_pack=" << cfg.pet_pack << "\n";
     oss << "pet_size=" << cfg.pet_size << "\n";
+    {
+        char z[32]{};
+        std::snprintf(z, sizeof(z), "%.4f", cfg.pet_zoom);
+        oss << "pet_zoom=" << z << "\n";
+    }
+    oss << "pet_framing=" << cfg.pet_framing << "\n";
+    oss << "pet_scenes=" << (cfg.pet_scenes ? "1" : "0") << "\n";
+    oss << "pet_scene_props=" << (cfg.pet_scene_props ? "1" : "0") << "\n";
+    oss << "pet_entrance=" << (cfg.pet_entrance ? "1" : "0") << "\n";
+    oss << "pet_follow_walk=" << (cfg.pet_follow_walk ? "1" : "0") << "\n";
     oss << "pet_x=" << cfg.pet_x << "\n";
     oss << "pet_y=" << cfg.pet_y << "\n";
     oss << "clipboard_history_enabled=" << (cfg.clipboard_history_enabled ? "1" : "0") << "\n";
@@ -315,6 +345,11 @@ std::string GetAiModelsDirUtf8() {
 }
 std::string GetOpenFlowConfigPathUtf8() { return GetAppDataDirUtf8() + "\\openflow-kb-config.ini"; }
 std::string GetPetLinkConfigPathUtf8() { return GetAppDataDirUtf8() + "\\petlink.ini"; }
+std::string GetPetPluginsDirUtf8() {
+    std::string dir = GetAppDataDirUtf8() + "\\plugins";
+    EnsureDirectoryExistsUtf8(dir);
+    return dir;
+}
 std::string GetPetLinkInboxDirUtf8() {
     wchar_t* profile = nullptr;
     size_t len = 0;

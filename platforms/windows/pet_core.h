@@ -11,6 +11,7 @@
 #define LIANA_WINDOWS_PET_CORE_H
 
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <vector>
@@ -79,6 +80,84 @@ struct PetStyleSpec {
 const std::vector<PetStyleSpec>& AllPetStyles();
 const PetStyleSpec& FindPetStyle(const std::string& id);
 
+// 连续打字休息提醒分钟数（与 macOS PetWindow.breakMinutes 对齐）
+constexpr int kPetBreakMinutes = 50;
+
+// ---- 桌宠场景（对齐 macOS PetSceneDetector：只看前台应用名，不看窗口内容） ----
+
+enum class PetSceneKind {
+    kNone,
+    kOffice,
+    kCoding,
+    kGame,
+    kMusic,
+    kVideo,
+    kChat,
+    kDesign,
+    kMeeting,
+    kReading,
+    kBrowse,
+};
+
+PetSceneKind SceneForApp(const std::string& app_name);
+const char* SceneId(PetSceneKind scene);
+const char* SceneEmote(PetSceneKind scene);
+bool SceneKeepsAwake(PetSceneKind scene);
+std::string SceneLine(PetSceneKind scene, uint32_t& cursor);
+
+// ---- 桌宠互动（对齐 macOS PetInteraction：部位点击 / 击掌 / 主动邀请 / 最常互动部位） ----
+
+enum class PetTapRegion {
+    kHead,
+    kFace,
+    kBody,
+    kHand,
+    kFeet,
+    kMiss,
+};
+
+struct PetTapReaction {
+    bool valid = false;
+    std::string trigger;
+    std::string line;
+    std::string emote;
+    double affection = 0.0;
+    bool positive = false;
+    PetTapRegion region = PetTapRegion::kMiss;
+};
+
+const char* TapRegionId(PetTapRegion region);
+const char* TapRegionTitle(PetTapRegion region);
+
+class PetInteractionEngine {
+public:
+    PetTapReaction Tapped(PetTapRegion region, int emotion_level, double now_secs);
+    bool HighFiveMissed(double now_secs, PetTapReaction* out);
+    bool Invite(double now_secs, PetTapReaction* out);
+    bool HasFavorite() const;
+    PetTapRegion FavoriteRegion() const;
+    void Forget();
+
+    std::string SerializeIni() const;
+    void LoadIni(const std::string& content);
+
+private:
+    struct TapSample {
+        PetTapRegion region = PetTapRegion::kMiss;
+        double at = 0.0;
+    };
+    std::string PickLine(std::initializer_list<const char*> options);
+
+    std::map<std::string, int> region_counts_;
+    std::vector<TapSample> taps_;
+    double high_five_until_ = -1.0;
+    PetTapRegion invited_region_ = PetTapRegion::kMiss;
+    double invited_until_ = -1.0;
+    double last_invite_secs_ = -1e9;
+    double last_touch_secs_ = -1e9;
+    uint32_t line_cursor_ = 0;
+};
+
 // ---- 桌宠反馈事件 ----
 
 struct PetReaction {
@@ -136,6 +215,15 @@ public:
 
     void ApplyDailyDecay(const std::string& today_key);
 
+    // 上屏陪伴：每天最多 +5 好感（每字 +0.05）
+    void OnCommitted(const std::string& day_key);
+    void Reward(double delta);
+    // 每秒节律：深夜提醒 + 长时间冷落；typing_recently 为最近两分钟在打字
+    PetReaction OnTick(bool typing_recently,
+                       int hour,
+                       const std::string& today_key,
+                       double now_secs);
+
     PetReaction OnPetted(double now_secs);
     PetReaction OnPoked(double now_secs);
     PetReaction OnDeleted(double now_secs);
@@ -157,7 +245,10 @@ private:
 
     double affection_ = 50.0;
     std::string last_day_;
-    double last_touch_secs_ = 0.0;
+    std::string typing_day_;
+    double typing_gained_ = 0.0;
+    std::string night_noticed_;
+    double last_touch_secs_ = -1e9;
     std::vector<double> pets_;
     std::vector<double> pokes_;
     std::vector<double> deletes_;

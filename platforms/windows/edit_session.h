@@ -45,7 +45,7 @@ public:
 private:
     void ApplyDisplayAttribute(TfEditCookie ec, ITfRange* range);
     void ClearDisplayAttribute(TfEditCookie ec, ITfRange* range);
-    void CaptureCaretRect(TfEditCookie ec, ITfRange* range);
+    bool CaptureCaretRect(TfEditCookie ec, ITfRange* range);
     HRESULT StartCompositionIfNeeded(TfEditCookie ec);
     void EndCompositionInternal(TfEditCookie ec);
 

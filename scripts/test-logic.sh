@@ -140,6 +140,19 @@ else
       echo "✗ windows-ime-core 断言失败"; sed 's/^/    /' "$OUT/windows-ime-core.out" | head -12; FAILED=$((FAILED+1))
     fi
 
+    WIN_LAYOUT_BIN="$OUT/windows-candidate-layout"
+    clang++ -std=c++17 -Wall -Wextra -Werror \
+      -I"$ROOT/platforms/windows" \
+      platforms/windows/tests/candidate_layout_tests.cpp \
+      -o "$WIN_LAYOUT_BIN" 2>"$OUT/windows-candidate-layout.log"
+    if [[ ! -x "$WIN_LAYOUT_BIN" ]]; then
+      echo "✗ windows-candidate-layout 编译失败"; sed 's/^/    /' "$OUT/windows-candidate-layout.log" | head -20; FAILED=$((FAILED+1))
+    elif "$WIN_LAYOUT_BIN" >"$OUT/windows-candidate-layout.out" 2>&1; then
+      echo "✓ windows-candidate-layout"; head -1 "$OUT/windows-candidate-layout.out"; PASSED=$((PASSED+1))
+    else
+      echo "✗ windows-candidate-layout 断言失败"; sed 's/^/    /' "$OUT/windows-candidate-layout.out" | head -12; FAILED=$((FAILED+1))
+    fi
+
     WIN_PET_BIN="$OUT/windows-pet-core"
     clang++ -std=c++17 -Wall -Wextra -Werror \
       -I"$ROOT/platforms/windows" \

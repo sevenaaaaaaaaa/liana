@@ -60,7 +60,7 @@ private:
 
     void PaintCandidates(HDC hdc);
     void PaintToast(HDC hdc);
-    void MeasureAndLayout(int* out_w, int* out_h);
+    void MeasureAndLayout(int* out_w, int* out_h, int max_w);
     void PositionNearRect(HWND hwnd, int w, int h, const RECT& anchor, bool above_fallback);
     int HitTestSlot(int x, int y) const;
     int GetWindowDpi(HWND hwnd) const;
