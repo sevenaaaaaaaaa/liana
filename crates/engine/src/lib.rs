@@ -1137,7 +1137,7 @@ impl Session {
         if self.language == "pinyin" && self.buffer.starts_with(liana_radix::TRIGGER) {
             let cands = self.radix.decode_buffer(&self.buffer);
             if !cands.is_empty() {
-                self.finish(cands, self.buffer.clone());
+                self.finish(cands, self.buffer.clone(), Vec::new());
                 return;
             }
         }
@@ -1149,7 +1149,7 @@ impl Session {
                 None
             };
         if let Some(cands) = symbol_hit {
-            self.finish(cands, self.buffer.clone());
+            self.finish(cands, self.buffer.clone(), Vec::new());
             return;
         }
         let (mut cands, mut preedit) = if self.is_chinese() {
@@ -1187,7 +1187,27 @@ impl Session {
                 self.suppress_partial_corrections(&mut cands);
             }
         }
-        self.finish(cands, preedit);
+        let priority_symbols = if self.is_chinese() {
+            self.direct_symbol_candidates(&preedit)
+        } else {
+            Vec::new()
+        };
+        self.finish(cands, preedit, priority_symbols);
+    }
+
+    /// 整串拼音正好是常用符号名（如 `douhao`、`xiangshang`、`jiahao`）时，
+    /// 返回应强制置顶的符号。全拼看 preedit（`dou hao`）；双拼 preedit 已是全拼。
+    fn direct_symbol_candidates(&self, preedit: &str) -> Vec<liana_core::Candidate> {
+        let query: String = preedit
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let consumed = self.buffer.chars().count();
+        if query.is_empty() || consumed == 0 {
+            return Vec::new();
+        }
+        self.symbol.word_candidates(&query, consumed)
     }
 
     /// 当前语言在脚本判定里的 id（中文四方案统一算 zh）。
@@ -1296,7 +1316,12 @@ impl Session {
 
     /// 候选收尾：分层排序 → 屏蔽剔除 → 知你重排 → 神经重排 → 钉选置顶 →
     /// 截断 → 简繁转换 → 落到组合态。
-    fn finish(&mut self, mut cands: Vec<liana_core::Candidate>, preedit: String) {
+    fn finish(
+        &mut self,
+        mut cands: Vec<liana_core::Candidate>,
+        preedit: String,
+        priority_symbols: Vec<liana_core::Candidate>,
+    ) {
         // 分层排序：literal 垫底、覆盖输入多的优先，用户词只在同层内重排。
         cands.sort_by(liana_core::Candidate::rank_cmp);
         // 屏蔽的候选直接剔除（微信式「不再显示」）。
@@ -1312,6 +1337,21 @@ impl Session {
         #[cfg(feature = "rerank")]
         self.apply_neural_rerank(&mut cands);
         self.apply_pins(&mut cands);
+        // 常用符号直通：置顶并去重，确保拼音词名对应的符号永远在第一位，
+        // 不被学习、钉选、整句或词频排序挤下去。屏蔽过的符号仍尊重用户。
+        if !priority_symbols.is_empty() {
+            let priority: Vec<liana_core::Candidate> = priority_symbols
+                .into_iter()
+                .filter(|c| !self.user.is_banned(&c.text))
+                .collect();
+            if !priority.is_empty() {
+                let texts: Vec<String> = priority.iter().map(|c| c.text.clone()).collect();
+                cands.retain(|c| !texts.contains(&c.text));
+                let mut combined = priority;
+                combined.append(&mut cands);
+                cands = combined;
+            }
+        }
         cands.truncate(MAX_CANDIDATES);
         // 目标语言候选先按简体原文算好，再统一走繁体转换与 origins 对齐。
         let mut targets = self.target_candidates(&cands);
@@ -1405,6 +1445,10 @@ impl Session {
         }
         let raw_len = self.buffer.chars().count();
         if raw_len == 0 || self.comp.candidates.is_empty() {
+            return false;
+        }
+        // 常用符号直通时不让停顿重排把置顶符号挤走。
+        if !self.direct_symbol_candidates(&self.comp.preedit).is_empty() {
             return false;
         }
         let mut cands = self.comp.candidates.clone();
@@ -2571,6 +2615,56 @@ mod tests {
         assert_eq!(s.composition().candidates[0].text, "✓");
         assert_eq!(s.select(0).as_deref(), Some("✓"));
         assert!(s.buffer().is_empty(), "符号上屏后应吃掉整个缓冲");
+    }
+
+    #[test]
+    fn direct_pinyin_symbol_names_rank_first() {
+        let cases = [
+            ("douhao", "，"),
+            ("juhao", "。"),
+            ("pozhehao", "——"),
+            ("xiangshang", "↑"),
+            ("xiangxia", "↓"),
+            ("xiangzuo", "←"),
+            ("xiangyou", "→"),
+            ("zuobian", "←"),
+            ("youbian", "→"),
+            ("shangbian", "↑"),
+            ("xiabian", "↓"),
+            ("jia", "+"),
+            ("jiahao", "+"),
+            ("jian", "-"),
+            ("jianhao", "-"),
+            ("cheng", "×"),
+            ("chenghao", "×"),
+            ("chu", "÷"),
+            ("chuhao", "÷"),
+            ("baifen", "%"),
+            ("baifenhao", "%"),
+        ];
+        for (query, glyph) in cases {
+            let mut s = session(Mode::Pinyin);
+            type_str(&mut s, query);
+            let c = &s.composition().candidates;
+            assert_eq!(c.first().map(|x| x.text.as_str()), Some(glyph), "{query}: {c:?}");
+            assert_eq!(c[0].kind, liana_core::CandidateKind::Symbol, "{query}");
+            assert_eq!(c[0].consumed, query.chars().count(), "{query}");
+            assert!(c.iter().any(|x| x.kind == liana_core::CandidateKind::Word || x.kind == liana_core::CandidateKind::Char || x.kind == liana_core::CandidateKind::Sentence), "普通候选仍保留: {c:?}");
+            assert_eq!(s.select(0).as_deref(), Some(glyph), "{query}");
+            assert!(s.buffer().is_empty(), "符号上屏后应吃掉整个缓冲: {query}");
+        }
+        // 不是完整符号名时维持普通拼音候选，不误触发。
+        let mut s = session(Mode::Pinyin);
+        type_str(&mut s, "douha");
+        assert_ne!(s.composition().candidates[0].text, "，");
+
+        // 双拼同样按会话 preedit 的全拼（dou hao）直通符号。
+        let mut sp = session(Mode::Shuangpin(liana_core::Scheme::Flypy));
+        type_str(&mut sp, "dzhc");
+        assert_eq!(sp.composition().preedit, "dou hao");
+        assert_eq!(sp.composition().candidates[0].text, "，", "{:?}", sp.composition().candidates);
+        assert_eq!(sp.select(0).as_deref(), Some("，"));
+        assert!(sp.buffer().is_empty());
     }
 
     #[test]

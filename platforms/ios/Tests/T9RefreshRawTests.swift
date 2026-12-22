@@ -249,7 +249,55 @@ struct T9RefreshRawTests {
             preconditionFailure("表情候选索引缺失")
         }
 
-        print("✓ t9-refresh-raw：T9 raw=\(long?.raw ?? "")（\(long?.candidates.count ?? 0) 条）+ 上屏退格 & 表情搜索全部通过")
+        // 8) 常用符号直通：完整拼音词名优先展示对应符号（不被本地学习词/精确词库挤掉）
+        let directSymbols: [(String, String)] = [
+            ("douhao", "，"), ("juhao", "。"), ("pozhehao", "——"), ("dunhao", "、"),
+            ("wenhao", "？"), ("tanhao", "！"), ("maohao", "："), ("fenhao", "；"),
+            ("shengluehao", "……"),
+            ("xiangshang", "↑"), ("xiangxia", "↓"), ("xiangzuo", "←"), ("xiangyou", "→"),
+            ("zuobian", "←"), ("youbian", "→"), ("shangbian", "↑"), ("xiabian", "↓"),
+            ("jia", "+"), ("jiahao", "+"), ("jiafa", "+"),
+            ("jian", "-"), ("jianhao", "-"), ("jianfa", "-"),
+            ("cheng", "×"), ("chenghao", "×"), ("chengfa", "×"),
+            ("chu", "÷"), ("chuhao", "÷"), ("chufa", "÷"),
+            ("baifen", "%"), ("baifenhao", "%"),
+        ]
+        for (input, expected) in directSymbols {
+            engine.submit(.clear, document: nil)
+            drain("symbol-clear-\(input)", until: { Self.latest?.raw == "" })
+            feed(engine, input)
+            drain("symbol-\(input)", until: { Self.latest?.raw == input && !(Self.latest?.candidates.isEmpty ?? true) })
+            precondition(Self.latest?.candidates.first == expected,
+                         "\(input) 首选应为「\(expected)」，实际：\(Self.latest?.candidates.prefix(6) ?? [])")
+            precondition(Self.latest?.candidates.contains(expected) == true,
+                         "\(input) 候选应包含「\(expected)」")
+            if let index = Self.latest?.candidates.firstIndex(of: expected) {
+                Self.lastCommitted = ""
+                engine.submit(.select(index, raw: input, text: expected), document: nil)
+                drain("symbol-select-\(input)", until: { Self.lastCommitted == expected && Self.latest?.raw == "" })
+                precondition(Self.lastCommitted == expected,
+                             "\(input) 选中应上屏「\(expected)」：\(Self.lastCommitted)")
+            } else {
+                preconditionFailure("\(input) 缺少符号候选 \(expected)")
+            }
+        }
+        // 半角候选也应保留在逗号/句号候选列表中（次选可切换）。
+        engine.submit(.clear, document: nil)
+        feed(engine, "douhao")
+        drain("symbol-comma-ascii", until: { Self.latest?.raw == "douhao" })
+        precondition(Self.latest?.candidates.contains(",") == true,
+                     "douhao 候选应提供半角逗号：\(Self.latest?.candidates.prefix(6) ?? [])")
+
+        // 双拼（小鹤）：dzhc → preedit dou hao → 同样直通「，」
+        engine.submit(.mode("flypy"), document: nil)
+        drain("symbol-mode-flypy", until: { Self.latest?.raw == "" })
+        feed(engine, "dzhc")
+        drain("symbol-flypy-douhao", until: { Self.latest?.raw == "dzhc" && !(Self.latest?.candidates.isEmpty ?? true) })
+        precondition(Self.latest?.candidates.first == "，",
+                     "双拼 dzhc 首选应为「，」，实际：\(Self.latest?.candidates.prefix(6) ?? [])")
+        engine.submit(.clear, document: nil)
+
+        print("✓ t9-refresh-raw：T9 raw=\(long?.raw ?? "")（\(long?.candidates.count ?? 0) 条）+ 上屏退格 & 表情搜索 & 符号直通全部通过")
     }
 
     private static var engine: MobileEngine!

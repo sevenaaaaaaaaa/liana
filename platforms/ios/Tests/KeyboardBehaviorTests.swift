@@ -1553,6 +1553,24 @@ final class KeyboardBehaviorTests: XCTestCase {
         XCTAssertNotNil(try button("faces.category.\(lastCategory)", keyboard))
     }
 
+    func testPinyinDirectSymbolCandidatesPrioritized() throws {
+        let keyboard = fixture()
+        let cases: [(String, String)] = [
+            ("douhao", "，"), ("juhao", "。"), ("pozhehao", "——"),
+            ("xiangshang", "↑"), ("xiangxia", "↓"), ("xiangzuo", "←"), ("xiangyou", "→"),
+            ("zuobian", "←"), ("youbian", "→"), ("shangbian", "↑"), ("xiabian", "↓"),
+            ("jiahao", "+"), ("jianhao", "-"), ("chenghao", "×"), ("chuhao", "÷"), ("baifenhao", "%"),
+        ]
+        for (input, glyph) in cases {
+            keyboard.document.text = ""
+            try typePinyin(input, keyboard)
+            XCTAssertEqual(try button("candidate.0", keyboard).title(for: .normal), glyph,
+                           "\(input) 首选应为「\(glyph)」，实际：\(candidateTitles(keyboard).prefix(6))")
+            try tap("candidate.0", keyboard)
+            XCTAssertEqual(keyboard.document.text, glyph, "\(input) 选中应上屏「\(glyph)」")
+        }
+    }
+
     // MARK: - 阶段 1：L1 固定品牌键 + L2 4×2 抽屉 + 前端「定制工具栏」增删改序
 
     func testL1BrandDrawerAndCustomizableToolbarAddRemoveReorder() throws {

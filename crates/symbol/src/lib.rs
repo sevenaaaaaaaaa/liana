@@ -11,7 +11,7 @@ use liana_core::{Candidate, CandidateKind, Decoder};
 
 mod data;
 
-pub use data::GROUPS;
+pub use data::{GROUPS, WORD_TRIGGERS};
 
 /// 触发键。
 pub const TRIGGER: char = 'u';
@@ -79,6 +79,29 @@ impl SymbolDecoder {
         }
         let query = it.as_str();
         self.build(query, query.chars().count() + 1)
+    }
+
+    /// 不带 `u` 前缀的整串拼音直通：输入 `douhao`、`xiangshang`、`jiahao`
+    /// 等完整符号名时返回对应符号（按表内优先级），供引擎置顶。
+    pub fn word_candidates(&self, query: &str, consumed: usize) -> Vec<Candidate> {
+        let query = query.trim().to_ascii_lowercase();
+        if query.is_empty() || consumed == 0 {
+            return Vec::new();
+        }
+        let Some((_, glyphs)) = WORD_TRIGGERS.iter().find(|(key, _)| *key == query) else {
+            return Vec::new();
+        };
+        let all = entries();
+        let mut out = Vec::new();
+        for glyph in *glyphs {
+            if let Some(e) = all.iter().find(|e| e.glyph == *glyph) {
+                out.push(
+                    Candidate::new(e.glyph, consumed, CandidateKind::Symbol, 100.0)
+                        .with_comment(e.label),
+                );
+            }
+        }
+        out
     }
 
     fn build(&self, query: &str, consumed: usize) -> Vec<Candidate> {
@@ -197,6 +220,46 @@ mod tests {
     #[test]
     fn unknown_query_is_empty() {
         assert!(SymbolDecoder.candidates("zzzzzz").is_empty());
+    }
+
+    #[test]
+    fn direct_pinyin_names_prioritize_symbols() {
+        let cases = [
+            ("douhao", "，"),
+            ("juhao", "。"),
+            ("pozhehao", "——"),
+            ("xiangshang", "↑"),
+            ("xiangxia", "↓"),
+            ("xiangzuo", "←"),
+            ("xiangyou", "→"),
+            ("zuobian", "←"),
+            ("youbian", "→"),
+            ("shangbian", "↑"),
+            ("xiabian", "↓"),
+            ("jia", "+"),
+            ("jiahao", "+"),
+            ("jian", "-"),
+            ("jianhao", "-"),
+            ("cheng", "×"),
+            ("chenghao", "×"),
+            ("chu", "÷"),
+            ("chuhao", "÷"),
+            ("baifen", "%"),
+            ("baifenhao", "%"),
+            ("wenhao", "？"),
+            ("tanhao", "！"),
+            ("maohao", "："),
+            ("fenhao", "；"),
+            ("shengluehao", "……"),
+        ];
+        for (query, glyph) in cases {
+            let c = SymbolDecoder.word_candidates(query, query.chars().count());
+            assert_eq!(c.first().map(|x| x.text.as_str()), Some(glyph), "{query}: {c:?}");
+            assert!(c.iter().all(|x| x.kind == CandidateKind::Symbol));
+            assert_eq!(c[0].consumed, query.chars().count());
+        }
+        assert!(SymbolDecoder.word_candidates("douha", 5).is_empty());
+        assert!(SymbolDecoder.word_candidates("nihao", 5).is_empty());
     }
 
     #[test]

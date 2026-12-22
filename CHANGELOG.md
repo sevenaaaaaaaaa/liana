@@ -2,6 +2,17 @@
 
 松萝 Liana 面向用户的版本记录，新版本在上。每日构建见 GitHub Releases 中的 **Nightly** 预发布。
 
+## 0.50.0 — 2026-12-22 · 六端拼音直通常用符号：标点、方向、四则运算与百分号置顶
+
+- **内核新增常用符号拼音直通**：中文全拼/双拼（小鹤/微软/自然码）完整输入符号词名时，把对应符号固定放在候选第一位，仍保留普通中文候选与半角/全角备选；优先级不受词频、学习、钉选、整句/神经重排及停顿重排影响，简繁模式与选区/上屏缓冲一致，选择符号后吃掉整串缓冲，不写入本地学习。
+- **支持词表**：
+  - 标点：`douhao` → `，`（次选 `,`）、`juhao` → `。`（次选 `.`）、`pozhehao` → `——`（次选 `—`）、`dunhao` → `、`、`wenhao` → `？`、`tanhao` → `！`、`maohao` → `：`、`fenhao` → `；`、`shengluehao` → `……`。
+  - 方向：`xiangshang`/`shangbian` → `↑`、`xiangxia`/`xiabian` → `↓`、`xiangzuo`/`zuobian` → `←`、`xiangyou`/`youbian` → `→`。
+  - 四则与百分号：`jia`/`jiahao`/`jiafa` → `+`、`jian`/`jianhao`/`jianfa` → `-`、`cheng`/`chenghao`/`chengfa` → `×`、`chu`/`chuhao`/`chufa` → `÷`、`baifen`/`baifenhao` → `%`；另支持 `qianfenhao` → `‰`、`wanfenhao` → `‱`、`denghao` → `=`。
+  - 原有 `u` 前缀符号检索保持兼容，并补齐 `xiangyou/zuobian` 等别名与全角/半角标点条目。
+- **全平台生效**：macOS、Windows、Android、Linux、HarmonyOS 直接消费共享内核候选顺序；iOS 在本地学习词/上下文标签/表情插入后再次按内核 `kind == "symbol"` 稳定置顶，并跳过符号的本地词库学习与提交记录，全拼与小鹤/微软/自然码双拼均适用。
+- **验证**：`cargo test`、`scripts/check-accuracy.sh`（58.3/77.5/93.5，闸门通过）、iOS 真实 FFI 逻辑回归（23 组符号 + 双拼直通）与模拟器 `testPinyinDirectSymbolCandidatesPrioritized` 全部通过；重建签入的 Android 三 ABI `.so` 与鸿蒙 `.a` 以保持内核符号对账。
+
 ## 0.49.0 — 2026-12-22 · iOS 上屏后退格不再撤回、候选/拼音空白防护、表情面板与搜索升级
 
 iOS 端三项体验修复，内核与协议无改动（无需重建 Android/鸿蒙原生静态库）：

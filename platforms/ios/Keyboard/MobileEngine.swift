@@ -89,11 +89,13 @@ final class MobileEngine {
         let core: Int?
         let learned: Int
         let consumed: Int
+        var isSymbol: Bool = false
     }
     private struct Choice {
         let text: String
         let core: Int?
         let consumed: Int
+        var isSymbol: Bool = false
     }
     var onUpdate: ((Update) -> Void)?
     /// 会话工厂。测试注入空实现即可模拟「设备上随包词典加载失败」的受限环境，
@@ -128,6 +130,15 @@ final class MobileEngine {
     /// 候选深度：候选条支持横向滑动 + 一键展开多行网格，放宽到 60 条以便同音字和长句充分展开。
     private static let candidateLimit = 60
     private static let predictionLimit: UInt32 = 16
+    /// 常用符号直通候选：不参与本地学习/上下文记录（优先走内核的 kind 标记，这里作兜底）。
+    private static let directSymbolGlyphs: Set<String> = [
+        "，", ",", "。", ".", "、", "——", "—", "……", "…",
+        "？", "?", "！", "!", "：", ":", "；", ";",
+        "↑", "↓", "←", "→", "+", "-", "×", "÷", "%", "‰", "‱", "=",
+    ]
+    private static func isNonLearnableText(_ text: String) -> Bool {
+        EmojiCatalog.isEmojiGlyph(text) || directSymbolGlyphs.contains(text)
+    }
 
     func configureLayersDirectory(_ url: URL) {
         queue.async { [self] in self.layers = url }
@@ -271,12 +282,12 @@ final class MobileEngine {
                         t9LockedSyllables = Array(t9LockedSyllables.prefix(index))
                     }
                 case .select(let index, let expected, let text):
-                    let isEmoji = EmojiCatalog.isEmojiGlyph(text)
+                    let isNonLearnable = Self.isNonLearnableText(text)
                     if externalComposition, raw == expected {
-                        if !isEmoji { database().learn(text, raw: raw); learnedCache = nil }
+                        if !isNonLearnable { database().learn(text, raw: raw); learnedCache = nil }
                         committed = text
                         raw = ""; rawIntent = ""; t9LockedSyllables = []; choices = []; externalComposition = false
-                        if let session { if !isEmoji { _ = liana_record_commit(session, text) }; liana_clear(session) }
+                        if let session { if !isNonLearnable { _ = liana_record_commit(session, text) }; liana_clear(session) }
                     } else if raw == expected, choices.indices.contains(index), choices[index].text == text { committed = select(index) }
                     else if raw.hasPrefix(expected), !expected.isEmpty {
                         // A new key may have reached the worker while an older candidate
@@ -284,8 +295,8 @@ final class MobileEngine {
                         let suffix = String(raw.dropFirst(expected.count))
                         if ["t9", "wubi"].contains(mode) {
                             committed = text
-                            if !isEmoji { database().learn(text, raw: expected); learnedCache = nil; composerCache?.invalidateCache() }
-                            if let session { if !isEmoji { _ = liana_record_commit(session, text) }; liana_clear(session) }
+                            if !isNonLearnable { database().learn(text, raw: expected); learnedCache = nil; composerCache?.invalidateCache() }
+                            if let session { if !isNonLearnable { _ = liana_record_commit(session, text) }; liana_clear(session) }
                             raw = suffix
                             rawIntent = suffix
                             t9LockedSyllables = []
@@ -298,7 +309,7 @@ final class MobileEngine {
                             if let match = choices.firstIndex(where: { $0.text == text }) { committed = select(match) }
                             else {
                                 committed = text
-                                if !isEmoji { _ = liana_record_commit(session, text) }
+                                if !isNonLearnable { _ = liana_record_commit(session, text) }
                                 liana_clear(session)
                                 rawIntent = ""
                             }
@@ -331,13 +342,13 @@ final class MobileEngine {
                     let matches = GlideDecoder.decode(points: points, centers: centers, lexicon: database(), english: english)
                     raw = "滑动"
                     externalComposition = true
-                    choices = matches.map { Choice(text: $0.word, core: nil, consumed: 0) }
+                    choices = matches.map { Choice(text: $0.word, core: nil, consumed: 0, isSymbol: false) }
                 case .handwriting(let strokes):
                     rawIntent = ""
                     if strokes.isEmpty { raw = ""; choices = [] }
                     else {
                         if handwriting == nil { handwriting = HandwritingRecognizer(bundle: bundle) }
-                        choices = (handwriting?.recognize(strokes) ?? []).map { Choice(text: $0, core: nil, consumed: 0) }
+                        choices = (handwriting?.recognize(strokes) ?? []).map { Choice(text: $0, core: nil, consumed: 0, isSymbol: false) }
                         raw = "手写"
                         if choices.isEmpty { message = "未识别出文字，请重新书写" }
                     }
@@ -458,7 +469,7 @@ final class MobileEngine {
     private struct SessionComposition {
         let raw: String
         let preedit: String
-        let choices: [(text: String, core: Int?)]
+        let choices: [(text: String, core: Int?, isSymbol: Bool)]
     }
 
     /// 读取 Rust 会话的组合态 JSON；返回 nil 表示指针/JSON 不可用（需要按 rawIntent 兜底）。
@@ -470,8 +481,10 @@ final class MobileEngine {
         let sessionRaw = object["raw"] as? String ?? ""
         let sessionPreedit = object["preedit"] as? String ?? sessionRaw
         let candidates = object["candidates"] as? [[String: Any]] ?? []
-        let parsed = candidates.prefix(Self.candidateLimit).enumerated().compactMap { index, item in
-            (item["text"] as? String).map { ($0, index) }
+        let parsed = candidates.prefix(Self.candidateLimit).enumerated().compactMap { index, item -> (text: String, core: Int?, isSymbol: Bool)? in
+            guard let text = item["text"] as? String else { return nil }
+            let kind = item["kind"] as? String ?? ""
+            return (text, index, kind == "symbol")
         }
         return SessionComposition(raw: sessionRaw, preedit: sessionPreedit, choices: parsed)
     }
@@ -482,7 +495,7 @@ final class MobileEngine {
         if externalComposition { decoded = Snapshot(raw: raw, preedit: raw, candidates: choices.map(\.text)); return }
         choices = []
         var preedit = raw
-        var sessionChoices: [(text: String, core: Int?)] = []
+        var sessionChoices: [(text: String, core: Int?, isSymbol: Bool)] = []
         var t9ReadingHints: String?
         var t9Syllables: [String] = []
         var activeSelectedT9Syllable: String? = nil
@@ -543,7 +556,7 @@ final class MobileEngine {
         let pinyin = fullPinyin(for: raw, preedit: preedit)
         var merged: [MergedCandidate] = []
         var seen = Set<String>()
-        func add(_ text: String, _ core: Int?, learned: Int = 0, consumed: Int = 0) {
+        func add(_ text: String, _ core: Int?, learned: Int = 0, consumed: Int = 0, isSymbol: Bool = false) {
             // 中英混排的拼接候选（「看1080P」「2K一」）来自英数词条的前缀补全，
             // 不是用户要打的句子，不展示。
             guard !text.isEmpty, !seen.contains(text), !CandidateNoiseFilter.isMixedScript(text) else { return }
@@ -551,7 +564,7 @@ final class MobileEngine {
             if mode == "t9", Self.isT9ChineseNoise(text) { return }
             seen.insert(text)
             let effectiveConsumed = consumed > 0 ? min(consumed, raw.count) : raw.count
-            merged.append(MergedCandidate(text: text, core: core, learned: learned, consumed: effectiveConsumed))
+            merged.append(MergedCandidate(text: text, core: core, learned: learned, consumed: effectiveConsumed, isSymbol: isSymbol))
         }
         // 1) 用户教过的：快捷词 + 学习过的整串（最高优先——「越用越好用」的主体）。
         if !raw.isEmpty {
@@ -585,7 +598,7 @@ final class MobileEngine {
         }
         // 3) Rust 会话候选（上下文 + 语言模型排序的主引擎；桌面端准确率就来自它。
         //    普通词库词不再抢在会话前面——那会让字典义硬塞掉 LM 排好的整句。）
-        for candidate in sessionChoices { add(candidate.text, candidate.core) }
+        for candidate in sessionChoices { add(candidate.text, candidate.core, isSymbol: candidate.isSymbol) }
         // 3) 本地词库整串精确命中（普通词，无学习记录的字典义排序）。
         if !raw.isEmpty {
             switch mode {
@@ -841,14 +854,21 @@ final class MobileEngine {
                 var inserted = 0
                 for glyph in emojiMatches where !seen.contains(glyph) {
                     seen.insert(glyph)
-                    merged.insert(MergedCandidate(text: glyph, core: nil, learned: 0, consumed: raw.count), at: insertAt)
+                    merged.insert(MergedCandidate(text: glyph, core: nil, learned: 0, consumed: raw.count, isSymbol: false), at: insertAt)
                     insertAt += 1
                     inserted += 1
                     if inserted >= 8 || insertAt >= 10 { break }
                 }
             }
         }
-        choices = Array(merged.prefix(Self.candidateLimit)).map { Choice(text: $0.text, core: $0.core, consumed: $0.consumed) }
+        // 8) 常用符号直通：内核识别出的整串符号名（逗号/句号/方向/加减乘除/百分号）
+        //    永远置顶，不因本地学习词、上下文标签或表情插入被挤到后面。
+        if merged.contains(where: { $0.isSymbol }) {
+            let symbolPart = merged.filter { $0.isSymbol }
+            let rest = merged.filter { !$0.isSymbol }
+            merged = symbolPart + rest
+        }
+        choices = Array(merged.prefix(Self.candidateLimit)).map { Choice(text: $0.text, core: $0.core, consumed: $0.consumed, isSymbol: $0.isSymbol) }
         if mode == "t9" {
             // 九宫格内部缓冲是数字串，顶栏展示可读拼音；多读音时列出全部候选读音
             // （xiang · zhang），明确告诉用户「这些读音都在候选里」。
@@ -1016,11 +1036,11 @@ final class MobileEngine {
     private func select(_ index: Int) -> String {
         guard choices.indices.contains(index) else { return "" }
         let choice = choices[index]
-        let isEmoji = EmojiCatalog.isEmojiGlyph(choice.text)
+        let isNonLearnable = choice.isSymbol || Self.isNonLearnableText(choice.text)
         if let core = choice.core, let session, let pointer = liana_select(session, UInt32(core)) {
             let text = String(cString: pointer); liana_free_string(pointer)
             // 会话候选也要写本地学习：下次整串精确层同样优先（core == nil 分支不再重复）。
-            if !isEmoji {
+            if !isNonLearnable {
                 database().learn(text, raw: raw)
                 learnedCache = nil
                 composerCache?.invalidateCache()
@@ -1032,13 +1052,13 @@ final class MobileEngine {
         }
         let consumed = choice.consumed > 0 ? min(choice.consumed, raw.count) : raw.count
         let consumedRaw = String(raw.prefix(consumed))
-        if !isEmoji {
+        if !isNonLearnable {
             database().learn(choice.text, raw: consumedRaw.isEmpty ? raw : consumedRaw)
             learnedCache = nil
             composerCache?.invalidateCache()
         }
         if let session {
-            if !isEmoji { _ = liana_record_commit(session, choice.text) }
+            if !isNonLearnable { _ = liana_record_commit(session, choice.text) }
             liana_clear(session)
         }
         if mode == "t9", consumed > 0, consumed < raw.count {

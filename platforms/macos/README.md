@@ -87,6 +87,7 @@ BIN="$HOME/Library/Input Methods/Liana.app/Contents/MacOS/Liana"
 | 中英混输 | 拼音里直接混英文：`hello`→直接出 `hello`；大写开头按英文意图处理 |
 | 简拼 / 混拼 | 全拼模式只打几个字母：`nh`→你好、`bj`→北京、`wm`→我们、`nhao`→你好 |
 | `u` 开头（全拼） | 符号输入：`u` 列出常用符号，`ujiantou`→→ ← ↑ ↓，`uduihao`→✓，`ueuro`→€ |
+| 直接符号词名（全拼/双拼） | `douhao`→， `juhao`→。 `pozhehao`→—— `xiangshang`/`shangbian`→↑ `xiangxia`/`xiabian`→↓ `xiangzuo`/`zuobian`→← `xiangyou`/`youbian`→→ `jia`/`jiahao`→+ `jian`/`jianhao`→- `cheng`/`chenghao`→× `chu`/`chuhao`→÷ `baifen`/`baifenhao`→%（符号固定首位，普通候选保留） |
 | 连按两下 `a`（浏览器） | 进入网址模式：按键直通系统，Esc / 回车退出 |
 | 连按两下 `a`（聊天工具） | 进入表情模式（斗图）：空格选表情，拼音可过滤，Esc 退出 |
 | 输入法菜单 | 切换 拼音 / 小鹤双拼 / 微软双拼 / 自然码 / English / 日本語 |
