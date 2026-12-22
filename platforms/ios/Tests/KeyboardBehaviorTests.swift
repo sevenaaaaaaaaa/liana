@@ -1571,6 +1571,41 @@ final class KeyboardBehaviorTests: XCTestCase {
         }
     }
 
+    /// 精确全拼不混入离谱错拼音候选：符号名查询去噪 + 用户高频字不再把 的/一/以 拼成首选。
+    func testPinyinWrongReadingNoiseSuppressed() throws {
+        let keyboard = fixture()
+        let exactCases: [(input: String, first: String, banned: [String])] = [
+            ("douhao", "，", ["多好", "多哈"]),
+            ("juhao", "。", ["举报", "记号"]),
+            ("shangbian", "↑", ["上班", "双边"]),
+            ("xiabian", "↓", ["下班", "西边"]),
+            ("zuobian", "←", ["主编", "走遍", "作弊"]),
+            ("youbian", "→", ["有伴", "淤斑"]),
+            ("ci", "此", ["的"]),
+            ("diyi", "第一", ["的一"]),
+        ]
+        for (input, first, banned) in exactCases {
+            keyboard.document.text = ""
+            try typePinyin(input, keyboard)
+            let titles = candidateTitles(keyboard)
+            XCTAssertEqual(titles.first, first, "\(input) 首选应为 \(first)，实际：\(titles.prefix(8))")
+            for word in banned {
+                XCTAssertFalse(titles.contains(word), "\(input) 不应出现错拼音词 \(word)：\(titles.prefix(12))")
+            }
+            if input == "shangbian" { XCTAssertTrue(titles.contains("上边"), "\(titles.prefix(12))") }
+            if input == "xiabian" { XCTAssertTrue(titles.contains("下边"), "\(titles.prefix(12))") }
+            if input == "zuobian" { XCTAssertTrue(titles.contains("左边"), "\(titles.prefix(12))") }
+            if input == "youbian" { XCTAssertTrue(titles.contains("右边"), "\(titles.prefix(12))") }
+            try tap("composition.clear", keyboard)
+        }
+        keyboard.document.text = ""
+        try typePinyin("deyi", keyboard)
+        let deyi = candidateTitles(keyboard)
+        XCTAssertTrue(["得以", "得意"].contains(deyi.first ?? ""), "deyi 首选应为 得以/得意，实际：\(deyi.prefix(8))")
+        XCTAssertFalse(deyi.contains("的以"), "deyi 不应出现 的以：\(deyi.prefix(12))")
+        XCTAssertFalse(deyi.contains("的一"), "deyi 不应出现 的一：\(deyi.prefix(12))")
+    }
+
     // MARK: - 阶段 1：L1 固定品牌键 + L2 4×2 抽屉 + 前端「定制工具栏」增删改序
 
     func testL1BrandDrawerAndCustomizableToolbarAddRemoveReorder() throws {

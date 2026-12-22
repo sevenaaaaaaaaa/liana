@@ -249,6 +249,17 @@ struct T9RefreshRawTests {
             preconditionFailure("表情候选索引缺失")
         }
 
+        // 7b) 精确全拼不混入错拼音纠错词：ci 只留 ci 同音字，不再带出模糊 di 的「地/第」
+        engine.submit(.clear, document: nil)
+        drain("pre-ci-clear", until: { Self.latest?.raw == "" })
+        feed(engine, "ci")
+        drain("ci-clean", until: { Self.latest?.raw == "ci" && !(Self.latest?.candidates.isEmpty ?? true) })
+        let ciCandidates = Self.latest?.candidates ?? []
+        precondition(ciCandidates.first == "此", "ci 首选应为「此」：\(ciCandidates.prefix(6))")
+        precondition(!ciCandidates.contains("地") && !ciCandidates.contains("第"),
+                     "ci 不应混入错拼音字「地/第」：\(ciCandidates.prefix(10))")
+        engine.submit(.clear, document: nil)
+
         // 8) 常用符号直通：完整拼音词名优先展示对应符号（不被本地学习词/精确词库挤掉）
         let directSymbols: [(String, String)] = [
             ("douhao", "，"), ("juhao", "。"), ("pozhehao", "——"), ("dunhao", "、"),

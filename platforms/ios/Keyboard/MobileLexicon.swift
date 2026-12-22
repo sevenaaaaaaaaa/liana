@@ -13,9 +13,10 @@ final class MobileLexicon {
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     static let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory).appendingPathComponent("Keyboard", isDirectory: true)
 
-    init(bundle: Bundle, baseURL: URL? = nil) {
-        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        let path = Self.directory.appendingPathComponent("personal.sqlite").path
+    init(bundle: Bundle, baseURL: URL? = nil, directory: URL? = nil) {
+        let folder = directory ?? Self.directory
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = folder.appendingPathComponent("personal.sqlite").path
         guard sqlite3_open(path, &database) == SQLITE_OK else { return }
         sqlite3_busy_timeout(database, 1000)
         execute("PRAGMA cache_size=-512; PRAGMA journal_mode=WAL;")
@@ -219,10 +220,28 @@ final class MobileLexicon {
     }
 
     /// 用户学习过的词（可能只存在于 learned 表，例如整句候选）。
-    func learnedWords(code: String, limit: Int = 24) -> [String] {
+    ///
+    /// `validateReading` 用于全拼：旧版本误学进来的短词（ci→的、douhao→多哈、
+    /// diyi→的一）即使还留在 learned 表里，也不能继续排在精确候选前面。
+    /// 1–2 个字的短词必须能在随包词库找到与所打编码一致的读音；3 字以上
+    /// 的整句/短语没有单条读音可比对，照常放行。
+    func learnedWords(code: String, limit: Int = 24, validateReading: Bool = false) -> [String] {
         guard !code.isEmpty, code.count <= 128 else { return [] }
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, "SELECT word FROM learned WHERE code=? ORDER BY n DESC, word LIMIT ?", -1, &statement, nil) == SQLITE_OK else { return [] }
+        let sql: String
+        if validateReading, hasBase, !code.allSatisfy({ $0.isNumber }) {
+            sql = """
+            SELECT l.word FROM learned l WHERE l.code=?
+              AND (
+                LENGTH(l.word) >= 3
+                OR EXISTS (SELECT 1 FROM base.words w WHERE w.word=l.word AND w.kind='pinyin' AND w.code=l.code)
+              )
+            ORDER BY l.n DESC, l.word LIMIT ?
+            """
+        } else {
+            sql = "SELECT word FROM learned WHERE code=? ORDER BY n DESC, word LIMIT ?"
+        }
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, code, -1, transient)
         sqlite3_bind_int(statement, 2, Int32(limit))

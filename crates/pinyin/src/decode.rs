@@ -648,7 +648,7 @@ impl PinyinDecoder {
         self.push_abbreviation_candidates(chars, orig, full_cover, &mut out);
         self.mark_exact_readings(input, &mut out);
         dedupe_and_sort(&mut out);
-        prune_corrected_noise(&mut out, orig.len());
+        prune_corrected_noise(&mut out, orig.len(), &self.dict);
         out.truncate(120);
         out
     }
@@ -1113,11 +1113,21 @@ impl PinyinDecoder {
                         continue;
                     }
                 } else {
-                    // 同读音按「词频 + 个人加分」排，只看前几条保持性能；并列时保留词典靠前的那条
+                    // 同读音按「词频 + 个人加分」排，只看前几条保持性能；并列时保留词典靠前的那条。
+                    // 单字的个人词频不参与 Viterbi：的/一/以 这类高频虚字各自的分会沿
+                    // 多音节拼接相加，把「的一」「的以」推成整句首选；单字候选的个人
+                    // 排序由引擎在解码结果上统一做。
                     let mut scored: Vec<(&Entry, f64)> = entries
                         .iter()
                         .take(8)
-                        .map(|e| (e, (e.freq as f64).ln() + boost(&e.word)))
+                        .map(|e| {
+                            let personal = if e.word.chars().count() <= 1 {
+                                0.0
+                            } else {
+                                boost(&e.word)
+                            };
+                            (e, (e.freq as f64).ln() + personal)
+                        })
                         .collect();
                     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
                     scored
@@ -1175,25 +1185,59 @@ fn dedupe_and_sort(out: &mut Vec<Candidate>) {
     out.retain(|c| seen.insert((c.text.clone(), c.consumed)));
 }
 
-/// 当输入已有精确读音的全覆盖候选（说明用户拼写本身合法且命中真实词/字）时，
-/// 限制纠错/模糊读音的候选数量：最多留 2 条最高分纠错兜底，避免如 `ciku`
-/// 被邻键纠错词（此举/此款/吃苦/词句）占满首屏、挤走正常前缀词和单字。
-fn prune_corrected_noise(out: &mut Vec<Candidate>, full_len: usize) {
-    let has_exact_full = out.iter().any(|c| {
-        c.consumed == full_len
-            && c.kind != CandidateKind::Literal
-            && c.match_quality == MatchQuality::Exact
-    });
-    if !has_exact_full {
+/// 当输入已有可信的精确全覆盖候选时清理纠错/模糊读音噪声。
+///
+/// 判据：存在精确的整词（如「逗号」「上边」「第一」），或至少两个精确单字
+/// （如 `ci` 的「此/次」——拼写本身已有明确常用字，不需要再猜邻键/换位）。
+/// 此时：
+/// - 丢掉全部模糊/邻键/换位纠错词（`douhao` 的「多好/多哈」、`juhao` 的
+///   「举报/记号」、`shangbian` 的「上班/双边」）；
+/// - 存在精确整词时，半截的多字词（`shangbian` 的「上臂」）和由单字拼出来的
+///   两字伪整句（`deyi` 的「的一」）一并清理，保留单字供逐字上屏。
+///
+/// 只命中一个精确单字（如小词库里的 `gao`→「高」）时仍留少量纠错兜底，
+/// 不破坏整词纠错；没有任何精确全覆盖候选的误拼（`zongguo`→「中国」、
+/// `zhuanquedu`→「准确度」）照常保留纠错路径。
+fn prune_corrected_noise(out: &mut Vec<Candidate>, full_len: usize, dict: &Dictionary) {
+    let exact_full_kinds: Vec<(CandidateKind, bool)> = out
+        .iter()
+        .filter(|c| {
+            c.consumed == full_len
+                && c.kind != CandidateKind::Literal
+                && c.match_quality == MatchQuality::Exact
+        })
+        .map(|c| (c.kind, matches!(c.kind, CandidateKind::Word | CandidateKind::Char)))
+        .collect();
+    let has_exact_word = exact_full_kinds
+        .iter()
+        .any(|(kind, _)| *kind == CandidateKind::Word);
+    let exact_words_or_chars = exact_full_kinds
+        .iter()
+        .filter(|(_, word_or_char)| *word_or_char)
+        .count();
+    if !(has_exact_word || exact_words_or_chars >= 2) {
         return;
     }
-    let mut corrected_kept = 0usize;
     out.retain(|c| {
-        if c.kind != CandidateKind::Literal && c.match_quality == MatchQuality::Corrected {
-            if corrected_kept >= 2 {
+        if c.kind == CandidateKind::Literal {
+            return true;
+        }
+        if c.match_quality == MatchQuality::Corrected {
+            return false;
+        }
+        if has_exact_word {
+            if c.consumed < full_len
+                && matches!(c.kind, CandidateKind::Word | CandidateKind::Sentence)
+            {
                 return false;
             }
-            corrected_kept += 1;
+            if c.kind == CandidateKind::Sentence
+                && c.consumed == full_len
+                && c.text.chars().count() <= 2
+                && dict.word_freq(&c.text) == 0
+            {
+                return false;
+            }
         }
         true
     });
@@ -2348,5 +2392,129 @@ mod tests {
         // 双拼里同样能无缝拼出内嵌拉丁词（小鹤：jx=jia）
         let sp = PinyinDecoder::new(d.dict.clone(), Layout::Shuangpin(Scheme::Flypy));
         assert_eq!(first(&sp, "wojxdewifi"), "我家的Wi-Fi");
+    }
+
+    #[test]
+    fn personal_boost_never_stacks_single_characters_into_sentences() {
+        let mut d = Dictionary::new();
+        d.insert("de", "的", 10_000_000);
+        d.insert("di", "的", 9_636);
+        d.insert("di", "地", 307_047);
+        d.insert("di", "第", 136_962);
+        d.insert("yi", "一", 647_414);
+        d.insert("yi", "以", 500_662);
+        d.insert("ci", "此", 104_009);
+        d.insert("ci", "次", 67_776);
+        d.insert("di'yi", "第一", 43_665);
+        d.insert("de'yi", "得意", 2_181);
+        d.insert("de'yi", "得以", 2_574);
+        let dec = PinyinDecoder::new(Arc::new(d), Layout::Full);
+        let boost = |w: &str| match w {
+            "的" | "一" | "以" => 12.0,
+            _ => 0.0,
+        };
+        let ci = dec.candidates_with("ci", &boost);
+        assert_eq!(ci[0].text, "此", "{ci:?}");
+        assert!(!ci.iter().any(|c| c.text == "的"), "ci 不应纠成 的: {ci:?}");
+        let diyi = dec.candidates_with("diyi", &boost);
+        assert_eq!(diyi[0].text, "第一", "{diyi:?}");
+        assert!(!diyi.iter().any(|c| c.text == "的一"), "{diyi:?}");
+        let deyi = dec.candidates_with("deyi", &boost);
+        assert!(
+            ["得意", "得以"].contains(&deyi[0].text.as_str()),
+            "{deyi:?}"
+        );
+        assert!(!deyi.iter().any(|c| c.text == "的以"), "{deyi:?}");
+        assert!(!deyi.iter().any(|c| c.text == "的一"), "{deyi:?}");
+    }
+
+    #[test]
+    fn exact_well_typed_queries_drop_wrong_reading_candidates() {
+        let mut d = Dictionary::new();
+        d.insert("dou'hao", "都好", 884);
+        d.insert("dou'hao", "逗号", 239);
+        d.insert("duo'hao", "多好", 720);
+        d.insert("duo'ha", "多哈", 369);
+        d.insert("ju'hao", "句号", 474);
+        d.insert("ju'bao", "举报", 8_829);
+        d.insert("ji'hao", "记号", 1_018);
+        d.insert("shang'bian", "上边", 632);
+        d.insert("shang'ban", "上班", 8_748);
+        d.insert("shuang'bian", "双边", 1_570);
+        d.insert("shang'bi", "上臂", 500);
+        d.insert("xia'bian", "下边", 557);
+        d.insert("xia'ban", "下班", 2_899);
+        d.insert("xi'bian", "西边", 1_148);
+        d.insert("zuo'bian", "左边", 2_705);
+        d.insert("zhu'bian", "主编", 4_981);
+        d.insert("zou'bian", "走遍", 424);
+        d.insert("zuo'bi", "作弊", 2_000);
+        d.insert("you'bian", "右边", 2_000);
+        d.insert("you'bian", "有变", 800);
+        d.insert("you'ban", "有伴", 300);
+        d.insert("yu'ban", "淤斑", 100);
+        d.insert("di'yi", "第一", 43_665);
+        d.insert("de'yi", "得意", 2_181);
+        d.insert("de'yi", "得以", 2_574);
+        let dec = PinyinDecoder::new(Arc::new(d), Layout::Full);
+
+        let douhao = dec.candidates("douhao");
+        assert!(douhao.iter().any(|c| c.text == "逗号"), "{douhao:?}");
+        for bad in ["多好", "多哈"] {
+            assert!(
+                !douhao.iter().any(|c| c.text == bad),
+                "douhao 不应出现错拼音词 {bad}: {douhao:?}"
+            );
+        }
+        let juhao = dec.candidates("juhao");
+        assert!(juhao.iter().any(|c| c.text == "句号"), "{juhao:?}");
+        for bad in ["举报", "记号"] {
+            assert!(
+                !juhao.iter().any(|c| c.text == bad),
+                "juhao 不应出现错拼音词 {bad}: {juhao:?}"
+            );
+        }
+        let shangbian = dec.candidates("shangbian");
+        assert!(shangbian.iter().any(|c| c.text == "上边"), "{shangbian:?}");
+        for bad in ["上班", "双边", "上臂"] {
+            assert!(
+                !shangbian.iter().any(|c| c.text == bad),
+                "shangbian 不应出现错拼音词 {bad}: {shangbian:?}"
+            );
+        }
+        let xiabian = dec.candidates("xiabian");
+        assert!(xiabian.iter().any(|c| c.text == "下边"), "{xiabian:?}");
+        for bad in ["下班", "西边"] {
+            assert!(
+                !xiabian.iter().any(|c| c.text == bad),
+                "xiabian 不应出现错拼音词 {bad}: {xiabian:?}"
+            );
+        }
+        let zuobian = dec.candidates("zuobian");
+        assert!(zuobian.iter().any(|c| c.text == "左边"), "{zuobian:?}");
+        for bad in ["主编", "走遍", "作弊"] {
+            assert!(
+                !zuobian.iter().any(|c| c.text == bad),
+                "zuobian 不应出现错拼音词 {bad}: {zuobian:?}"
+            );
+        }
+        let youbian = dec.candidates("youbian");
+        assert!(youbian.iter().any(|c| c.text == "右边"), "{youbian:?}");
+        for bad in ["有伴", "淤斑"] {
+            assert!(
+                !youbian.iter().any(|c| c.text == bad),
+                "youbian 不应出现错拼音词 {bad}: {youbian:?}"
+            );
+        }
+        let diyi = dec.candidates("diyi");
+        assert_eq!(diyi[0].text, "第一", "{diyi:?}");
+        assert!(!diyi.iter().any(|c| c.text == "的一"), "{diyi:?}");
+        let deyi = dec.candidates("deyi");
+        assert!(
+            ["得意", "得以"].contains(&deyi[0].text.as_str()),
+            "{deyi:?}"
+        );
+        assert!(!deyi.iter().any(|c| c.text == "的以"), "{deyi:?}");
+        assert!(!deyi.iter().any(|c| c.text == "的一"), "{deyi:?}");
     }
 }

@@ -573,7 +573,9 @@ final class MobileEngine {
                 if pinyin.allSatisfy({ $0.isASCII && $0.isLetter }), mode == "pinyin" {
                     for word in database().shortcuts(pinyin) { add(word.word, nil, learned: 1) }
                 }
-                for word in database().learnedWords(code: raw, limit: 12) {
+                let validateReading = mode == "pinyin"
+                    && PinyinSyllables.split(raw, extra: syllableTable()) != nil
+                for word in database().learnedWords(code: raw, limit: 12, validateReading: validateReading) {
                     add(word, nil, learned: 1)
                 }
             default: break

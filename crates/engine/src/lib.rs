@@ -1071,6 +1071,21 @@ impl Session {
             if start == self.recent.len() && !remember_single {
                 continue;
             }
+            // 两个单字连续上屏（的+以、的+一）会拼出与常用词同键的短语
+            // （deyi→的以、diyi→的一），下次打 deyi 时反被短语顶到首位；
+            // 这类两字组合交给词频/上下文，不进短语库。
+            let combined_chars: usize = self.recent[start..]
+                .iter()
+                .map(|(_, pt)| pt.chars().count())
+                .sum::<usize>()
+                + text.chars().count();
+            let all_single = self.recent[start..]
+                .iter()
+                .all(|(_, pt)| pt.chars().count() == 1)
+                && text.chars().count() == 1;
+            if start < self.recent.len() && all_single && combined_chars <= 2 {
+                continue;
+            }
             let mut k = String::new();
             let mut t = String::new();
             for (pk, pt) in &self.recent[start..] {
@@ -1174,10 +1189,18 @@ impl Session {
             // M2：不切模式也认另一种罗马字语言（拼音↔日文）。
             self.merge_detected_language(&mut cands, &mut preedit);
             for c in &mut cands {
-                c.score += self.user.bonus(&c.text);
+                // 个人词频/搭配只作用于读音可信的候选：纠错/模糊读音本来就有
+                // CORRECTED_PENALTY，若再叠加「的」这类高频单字的巨大个人加分，
+                // 会出现 ci→的、douhao→多哈 这类错拼音词反超精确候选。
+                let corrected = c.match_quality == liana_core::MatchQuality::Corrected;
+                if !corrected {
+                    c.score += self.user.bonus(&c.text);
+                }
                 c.score += self.nutrition.bonus(&c.text);
                 if let Some(prev) = &self.last_committed {
-                    c.score += self.user.pair_bonus(prev, &c.text);
+                    if !corrected {
+                        c.score += self.user.pair_bonus(prev, &c.text);
+                    }
                 }
             }
             if self.is_chinese() {
@@ -1685,6 +1708,11 @@ impl Session {
         // 同一个按键串只让「计数最高的那个词」（即最近一次明确选择）拿到置顶分。
         let mut overridden: Vec<&str> = Vec::new();
         for (keys, text, count) in self.user.phrase_matches(&raw, 5) {
+            // 两字短语若不在词典（如旧版本沉淀下来的「的一」「的以」），
+            // 不当作整词候选置顶；真正的多字短语与词典词照常保留。
+            if text.chars().count() <= 2 && self.dict.word_freq(text) == 0 {
+                continue;
+            }
             let exact = keys.len() == raw.len();
             let min = if exact {
                 MIN_PHRASE_EXACT
@@ -3547,5 +3575,148 @@ mod tests {
         let after_ban = s.predictions(5);
         assert!(!after_ban.iter().any(|c| c.text == "客服"), "{after_ban:?}");
     }
-}
 
+    fn quality_regression_dict() -> Dictionary {
+        let mut d = Dictionary::new();
+        d.insert("de", "的", 10_000_000);
+        d.insert("di", "的", 9_636);
+        d.insert("di", "地", 307_047);
+        d.insert("di", "第", 136_962);
+        d.insert("yi", "一", 647_414);
+        d.insert("yi", "以", 500_662);
+        d.insert("ci", "此", 104_009);
+        d.insert("ci", "次", 67_776);
+        d.insert("di'yi", "第一", 43_665);
+        d.insert("de'yi", "得意", 2_181);
+        d.insert("de'yi", "得以", 2_574);
+        d.insert("dou'hao", "都好", 884);
+        d.insert("dou'hao", "逗号", 239);
+        d.insert("duo'hao", "多好", 720);
+        d.insert("duo'ha", "多哈", 369);
+        d.insert("ju'hao", "句号", 474);
+        d.insert("ju'bao", "举报", 8_829);
+        d.insert("ji'hao", "记号", 1_018);
+        d.insert("shang'bian", "上边", 632);
+        d.insert("shang'ban", "上班", 8_748);
+        d.insert("shuang'bian", "双边", 1_570);
+        d.insert("shang'bi", "上臂", 500);
+        d.insert("xia'bian", "下边", 557);
+        d.insert("xia'ban", "下班", 2_899);
+        d.insert("xi'bian", "西边", 1_148);
+        d.insert("zuo'bian", "左边", 2_705);
+        d.insert("zhu'bian", "主编", 4_981);
+        d.insert("zou'bian", "走遍", 424);
+        d.insert("zuo'bi", "作弊", 2_000);
+        d.insert("you'bian", "右边", 2_000);
+        d.insert("you'bian", "有变", 800);
+        d.insert("you'ban", "有伴", 300);
+        d.insert("yu'ban", "淤斑", 100);
+        d
+    }
+
+    /// 用户高频打「的/一/以」后，不能再让个人词频把「的一」「的以」或错拼音词
+    /// 顶成首选（用户反馈：ci→的、diyi→的一、deyi→的以）。
+    #[test]
+    fn high_frequency_user_chars_do_not_promote_wrong_pinyin() {
+        let mut s = Session::with_mode(Arc::new(quality_regression_dict()), Mode::Pinyin);
+        for _ in 0..500 {
+            s.user_model_mut().record("的");
+            s.user_model_mut().record("一");
+            s.user_model_mut().record("以");
+        }
+        s.clear();
+        type_str(&mut s, "ci");
+        let cands = &s.composition().candidates;
+        assert_eq!(cands[0].text, "此", "{cands:?}");
+        assert!(!cands.iter().any(|c| c.text == "的"), "ci 不应出 的: {cands:?}");
+
+        s.clear();
+        type_str(&mut s, "diyi");
+        let cands = &s.composition().candidates;
+        assert_eq!(cands[0].text, "第一", "{cands:?}");
+        assert!(!cands.iter().any(|c| c.text == "的一"), "diyi 不应出 的一: {cands:?}");
+
+        s.clear();
+        type_str(&mut s, "deyi");
+        let cands = &s.composition().candidates;
+        assert!(
+            ["得意", "得以"].contains(&cands[0].text.as_str()),
+            "{cands:?}"
+        );
+        assert!(!cands.iter().any(|c| c.text == "的以"), "deyi 不应出 的以: {cands:?}");
+        assert!(!cands.iter().any(|c| c.text == "的一"), "deyi 不应出 的一: {cands:?}");
+    }
+
+    /// 旧版本已沉淀的两字伪短语不再能靠短语层强制置顶；符号名查询只留同音精确词。
+    #[test]
+    fn legacy_bad_phrases_and_symbol_queries_stay_clean() {
+        let mut s = Session::with_mode(Arc::new(quality_regression_dict()), Mode::Pinyin);
+        s.user_model_mut().record_choice("deyi", "的以");
+        s.user_model_mut().record_choice("diyi", "的一");
+        s.clear();
+        type_str(&mut s, "deyi");
+        let cands = &s.composition().candidates;
+        assert!(
+            ["得意", "得以"].contains(&cands[0].text.as_str()),
+            "{cands:?}"
+        );
+        assert!(!cands.iter().any(|c| c.text == "的以"), "{cands:?}");
+        s.clear();
+        type_str(&mut s, "diyi");
+        let cands = &s.composition().candidates;
+        assert_eq!(cands[0].text, "第一", "{cands:?}");
+        assert!(!cands.iter().any(|c| c.text == "的一"), "{cands:?}");
+
+        let cases: [(&str, &str, &[&str], &[&str]); 6] = [
+            ("douhao", "，", &["逗号"], &["多好", "多哈"]),
+            ("juhao", "。", &["句号"], &["举报", "记号"]),
+            ("shangbian", "↑", &["上边"], &["上班", "双边", "上臂"]),
+            ("xiabian", "↓", &["下边"], &["下班", "西边"]),
+            ("zuobian", "←", &["左边"], &["主编", "走遍", "作弊"]),
+            ("youbian", "→", &["右边"], &["有伴", "淤斑"]),
+        ];
+        for (input, symbol, keep, banned) in cases {
+            s.clear();
+            type_str(&mut s, input);
+            let cands = &s.composition().candidates;
+            assert_eq!(cands[0].text, symbol, "{input} 首选应为符号: {cands:?}");
+            for word in keep {
+                assert!(cands.iter().any(|c| c.text == *word), "{input} 应保留 {word}: {cands:?}");
+            }
+            for word in banned {
+                assert!(
+                    !cands.iter().any(|c| c.text == *word),
+                    "{input} 不应出现错拼音词 {word}: {cands:?}"
+                );
+            }
+        }
+    }
+
+    /// 连续上屏两个单字（的+一/的+以）不应拼出与常用词同键的两字短语。
+    #[test]
+    fn single_char_commits_do_not_create_two_char_phrase_collision() {
+        let mut dict = Dictionary::new();
+        dict.insert("de", "的", 10_000_000);
+        dict.insert("yi", "一", 647_414);
+        dict.insert("yi", "以", 500_662);
+        let mut s = Session::with_mode(Arc::new(dict), Mode::Pinyin);
+        type_str(&mut s, "de");
+        let idx = s
+            .composition()
+            .candidates
+            .iter()
+            .position(|c| c.text == "的")
+            .expect("应有 的");
+        s.select(idx);
+        type_str(&mut s, "yi");
+        let idx = s
+            .composition()
+            .candidates
+            .iter()
+            .position(|c| c.text == "以")
+            .expect("应有 以");
+        s.select(idx);
+        assert_eq!(s.user_model().phrase_count("deyi", "的以"), 0);
+        assert_eq!(s.user_model().phrase_count("deyi", "的一"), 0);
+    }
+}

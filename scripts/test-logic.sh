@@ -65,6 +65,10 @@ run t9-missing-digit \
   platforms/ios/Keyboard/MobileLexicon.swift \
   platforms/ios/Keyboard/CandidateNoiseFilter.swift \
   platforms/ios/Tests/T9MissingDigitLookupTests.swift
+run learned-words-validation \
+  platforms/ios/Keyboard/MobileLexicon.swift \
+  platforms/ios/Tests/MobileWordStub.swift \
+  platforms/ios/Tests/LearnedWordsValidationTests.swift
 run translation-wire \
   platforms/ios/Keyboard/TranslationAPI.swift \
   platforms/ios/Tests/TranslationAPITests.swift
