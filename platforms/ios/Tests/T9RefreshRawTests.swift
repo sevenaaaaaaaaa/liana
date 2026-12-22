@@ -39,13 +39,10 @@ struct T9RefreshRawTests {
 
         // 3) 真实引擎 + 真实会话，模拟九宫格按键。
         engine = MobileEngine()
-        var now: TimeInterval = 1000
-        engine.clock = { now }
         engine.onUpdate = {
             Self.latest = $0.snapshot
             if !$0.committed.isEmpty { Self.lastCommitted = $0.committed }
             Self.lastDeletes = $0.deletes
-            Self.lastUndone = $0.undoneCommit
         }
         engine.start(bundle: .main, mode: "t9")
         drain("start", until: { Self.latest != nil })
@@ -181,40 +178,84 @@ struct T9RefreshRawTests {
         precondition(CandidateNoiseFilter.digitTranspositions("64246").contains("64426"),
                      "T9 1-swap 应生成 64426")
 
-        // 6) P2：上屏后 1.5s 内退格反悔撤销回组合态，超时后恢复普通单字删除
+        // 6) 上屏后按退格 = 普通删除 1 个字，绝不撤回成旧组合态/旧候选（用户明确要求）。
         engine.submit(.clear, document: nil)
-        drain("pre-undo-clear", until: { Self.latest?.raw == "" })
+        drain("pre-delete-clear", until: { Self.latest?.raw == "" })
         feed(engine, "nihao")
-        drain("undo-nihao", until: { Self.latest?.raw == "nihao" && Self.latest?.candidates.first == "你好" })
-        now = 2000.0
+        drain("delete-nihao", until: { Self.latest?.raw == "nihao" && Self.latest?.candidates.first == "你好" })
         Self.lastCommitted = ""
         engine.submit(.space, document: nil)
-        drain("undo-commit", until: { Self.latest?.raw == "" && Self.lastCommitted == "你好" })
-        // 0.6s 内（≤ 1.5s）退格：撤回「你好」（deletes=2）并恢复 raw="nihao"
-        now = 2000.6
+        drain("delete-commit", until: { Self.latest?.raw == "" && Self.lastCommitted == "你好" })
         Self.lastDeletes = 0
-        Self.lastUndone = nil
         engine.submit(.backspace, document: nil)
-        drain("undo-within-window", until: { Self.latest?.raw == "nihao" && Self.lastDeletes == 2 && Self.lastUndone == "你好" })
-        // 再次上屏后超过 1.5s（2.0s）：只删 1 字，不恢复组合态
-        now = 2010.0
-        Self.lastCommitted = ""
-        engine.submit(.space, document: nil)
-        drain("undo-commit-2", until: { Self.latest?.raw == "" && Self.lastCommitted == "你好" })
-        now = 2012.0
+        drain("post-commit-backspace", until: { Self.lastDeletes == 1 && Self.latest?.raw == "" })
+        precondition(Self.latest?.raw == "",
+                     "上屏后按退格不应恢复拼音组合态：raw=\(Self.latest?.raw ?? "<nil>")")
+        precondition(Self.latest?.candidates.isEmpty == true,
+                     "上屏后按退格不应恢复旧候选：\(Self.latest?.candidates.prefix(6) ?? [])")
         Self.lastDeletes = 0
-        Self.lastUndone = nil
         engine.submit(.backspace, document: nil)
-        drain("undo-expired", until: { Self.lastDeletes == 1 && Self.latest?.raw == "" && Self.lastUndone == nil })
+        drain("post-commit-backspace-again", until: { Self.lastDeletes == 1 && Self.latest?.raw == "" })
 
-        print("✓ t9-refresh-raw：T9 raw=\(long?.raw ?? "")（\(long?.candidates.count ?? 0) 条）+ 1-swap 纠错 & 1.5s 上屏撤回全部通过")
+        // 6b) 九宫格上屏后按退格同样只删 1 个字
+        engine.submit(.mode("t9"), document: nil)
+        drain("mode-t9-delete", until: { Self.latest?.raw == "" })
+        feed(engine, "94")
+        drain("t9-delete-94", until: { Self.latest?.raw == "94" })
+        Self.lastCommitted = ""
+        engine.submit(.select(0, raw: "94", text: "一"), document: nil)
+        drain("t9-delete-commit", until: { Self.lastCommitted == "一" && Self.latest?.raw == "" })
+        Self.lastDeletes = 0
+        engine.submit(.backspace, document: nil)
+        drain("t9-delete-backspace", until: { Self.lastDeletes == 1 && Self.latest?.raw == "" })
+        precondition(Self.latest?.raw == "", "T9 上屏后退格不应恢复数字串：\(Self.latest?.raw ?? "<nil>")")
+
+        // 6c) 会话缓冲丢失兜底：拼音与候选绝不能一起变空白（rawIntent 重喂/本地兜底）
+        engine.submit(.mode("pinyin"), document: nil)
+        drain("pre-loss-mode", until: { Self.latest?.raw == "" })
+        feed(engine, "nihao")
+        drain("pre-loss-nihao", until: { Self.latest?.raw == "nihao" && Self.latest?.candidates.contains("你好") == true })
+        engine.resetSessionBufferForTesting()
+        engine.submit(.save, document: nil)
+        drain("loss-refresh", until: { Self.latest?.raw == "nihao" && Self.latest?.candidates.contains("你好") == true })
+        precondition(Self.latest?.raw == "nihao",
+                     "会话缓冲丢失后 raw 不应被清空：raw=\(Self.latest?.raw ?? "<nil>")")
+        precondition(Self.latest?.candidates.contains("你好") == true,
+                     "会话缓冲丢失后候选不应变空白：\(Self.latest?.candidates.prefix(6) ?? [])")
+        precondition(Self.latest?.preedit.contains("ni") == true,
+                     "会话缓冲丢失后拼音 preedit 不应变空白：\(Self.latest?.preedit ?? "")")
+        // 丢缓冲后继续按键：不能只剩新键，必须按完整 rawIntent 重喂。
+        engine.resetSessionBufferForTesting()
+        engine.submit(.feed("a"), document: nil)
+        drain("loss-feed", until: { Self.latest?.raw == "nihaoa" })
+        precondition(Self.latest?.raw == "nihaoa",
+                     "会话丢前缀后继续输入不应丢掉旧串：raw=\(Self.latest?.raw ?? "<nil>")")
+        precondition(!(Self.latest?.candidates.isEmpty ?? true), "丢缓冲后继续输入候选不应空白")
+
+        // 7) 表情拼音搜索：候选可见（不能被 60 条截断挤掉），选中只上屏表情、不学习进词库
+        engine.submit(.mode("pinyin"), document: nil)
+        drain("mode-pinyin-emoji", until: { Self.latest?.raw == "" })
+        feed(engine, "daxiao")
+        drain("emoji-daxiao", until: { Self.latest?.raw == "daxiao" && Self.latest?.candidates.contains("😄") == true })
+        let emojiCandidates = Self.latest?.candidates.prefix(10).map { $0 } ?? []
+        precondition(emojiCandidates.contains("😄"),
+                     "daxiao 的表情候选「😄」应出现在首屏前 10 条：\(emojiCandidates)")
+        if let index = Self.latest?.candidates.firstIndex(of: "😄") {
+            Self.lastCommitted = ""
+            engine.submit(.select(index, raw: "daxiao", text: "😄"), document: nil)
+            drain("emoji-select", until: { Self.lastCommitted == "😄" && Self.latest?.raw == "" })
+            precondition(Self.lastCommitted == "😄", "选中表情应上屏：\(Self.lastCommitted)")
+        } else {
+            preconditionFailure("表情候选索引缺失")
+        }
+
+        print("✓ t9-refresh-raw：T9 raw=\(long?.raw ?? "")（\(long?.candidates.count ?? 0) 条）+ 上屏退格 & 表情搜索全部通过")
     }
 
     private static var engine: MobileEngine!
     private static var latest: MobileEngine.Snapshot?
     private static var lastCommitted = ""
     private static var lastDeletes = 0
-    private static var lastUndone: String?
 
     // MARK: - 驱动
 

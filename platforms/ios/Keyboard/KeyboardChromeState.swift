@@ -67,7 +67,8 @@ struct KeyboardHeaderState: Equatable {
                 showCandidateBar: true,
                 showOTPBanner: false,
                 showBrandInCandidateBar: false,
-                showComposingPill: !inlineMarkedText,
+                // 有输入但候选为空时必须显示拼音/编码胶囊，避免候选栏整片空白。
+                showComposingPill: !inlineMarkedText || candidateCount == 0,
                 showTranslationChip: hasTranslation,
                 showExpandButton: candidateCount > 4 && !isLandscapeCompact,
                 showClearButton: !clearSuppressed

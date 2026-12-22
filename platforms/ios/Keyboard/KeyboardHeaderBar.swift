@@ -479,7 +479,12 @@ final class KeyboardHeaderBar: UIView {
             if chip.isHidden != !visible { chip.isHidden = !visible }
             if visible {
                 let word = items[i]
-                let font = (!showingPredictions && i == 0) ? firstFont : restFont
+                let font: UIFont
+                if EmojiCatalog.isEmojiGlyph(word) {
+                    font = .systemFont(ofSize: max(20, fontSize + 3))
+                } else {
+                    font = (!showingPredictions && i == 0) ? firstFont : restFont
+                }
                 if chip.title(for: .normal) != word || chip.titleLabel?.font != font {
                     UIView.performWithoutAnimation { chip.setTitle(word, for: .normal) }
                     chip.titleLabel?.font = font

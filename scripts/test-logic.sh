@@ -77,6 +77,9 @@ run verification-code \
 run kaomoji-catalog \
   platforms/ios/Keyboard/KaomojiCatalog.swift \
   platforms/ios/Tests/KaomojiCatalogTests.swift
+run emoji-catalog \
+  platforms/ios/Keyboard/EmojiCatalog.swift \
+  platforms/ios/Tests/EmojiCatalogTests.swift
 run t9-disambiguator \
   platforms/ios/Keyboard/T9Disambiguator.swift \
   platforms/ios/Tests/T9DisambiguatorTests.swift
@@ -103,6 +106,7 @@ else
   swiftc platforms/ios/Tests/MobileWordStub.swift \
     platforms/ios/Tests/T9RefreshRawTests.swift \
     platforms/ios/Keyboard/MobileEngine.swift \
+    platforms/ios/Keyboard/EmojiCatalog.swift \
     platforms/ios/Keyboard/MobileLexicon.swift \
     platforms/ios/Keyboard/MobilePhraseComposer.swift \
     platforms/ios/Keyboard/T9Disambiguator.swift \

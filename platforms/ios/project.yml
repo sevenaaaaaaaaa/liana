@@ -198,6 +198,7 @@ targets:
       - path: Tests/KeyboardBehaviorTests.swift
       - path: Tests/VocabularyDiagnosticsTests.swift
       - path: Tests/RankingBehaviorTests.swift
+      - path: Tests/EmojiCatalogTests.swift
       - path: Host/LianaGuideViewController.swift
       - path: Host/MobileToolsHomeViewController.swift
       - path: Host/MobileToolsViewController.swift

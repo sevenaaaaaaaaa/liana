@@ -166,6 +166,22 @@ struct KeyboardChromeStateTests {
             }
         }
 
+        // 9b. 有输入但候选为空：必须显示拼音/编码胶囊，不能出现整片空白候选栏
+        let zeroCandidates = KeyboardHeaderState.resolve(
+            barHeight: 44,
+            hasRawInput: true,
+            hasPredictions: false,
+            hasPendingOTP: false,
+            isLandscapeCompact: false,
+            inlineMarkedText: true,
+            candidateCount: 0,
+            hasTranslation: false,
+            clearSuppressed: false
+        )
+        check(zeroCandidates.mode == .candidates && zeroCandidates.showCandidateBar, "有输入时候选栏仍显示")
+        check(zeroCandidates.showComposingPill, "候选为空时即使开启内联拼音也要显示输入串胶囊")
+        check(!zeroCandidates.showExpandButton, "候选为空不显示展开按钮")
+
         // 10. 四层外壳几何契约（竖屏 ≤ 265pt、横屏 ≤ 182.5pt、数字盘紧凑、圆角水平避让 ≥ 10pt）
         let portrait = KeyboardChromeMetrics.resolve(
             isPureNumericPad: false,

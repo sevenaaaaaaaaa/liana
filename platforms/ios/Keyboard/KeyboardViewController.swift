@@ -237,6 +237,7 @@ class KeyboardViewController: UIInputViewController {
         syncToolbarState()
         updateReturnKeyAppearance()
         checkPendingOTP()
+        renderCandidates()
     }
 
     /// 静默吸收来自宿主 App 的双通道配置快照（App Group 优先，个人重签自动走专属 UTI 剪贴板通道）。
@@ -500,25 +501,29 @@ class KeyboardViewController: UIInputViewController {
     }
     func whenInputIdle(_ completion: @escaping () -> Void) { engine.whenIdle(completion) }
     private func receive(_ update: MobileEngine.Update) {
-        guard visibleForInput, update.document == nil || update.document == textDocumentProxy.documentIdentifier else { return }
-        if !update.committed.isEmpty {
-            textDocumentProxy.insertText(update.committed)
-            // insertText 在 iOS 上会自动替换并清除当前 markedText
-            hasMarkedText = false
-            lastMarkedText = ""
-            InputCoach.shared.noteChars(update.committed.count)
-            if update.sequence >= latestRequest { handwritingPanel?.clear() }
-            scheduleSave()
-        }
-        if update.deletes > 0 {
-            clearMarkedTextIfNeeded()
-            InputCoach.shared.noteDelete()
-        }
-        for _ in 0..<update.deletes { textDocumentProxy.deleteBackward() }
-        if let undone = update.undoneCommit {
-            showGestureHint("已撤回「\(undone)」")
+        guard visibleForInput else { return }
+        let sameDocument = update.document == nil || update.document == textDocumentProxy.documentIdentifier
+        // 旧文档的迟到回报（已被新请求取代）：整条丢弃，绝不能把旧提交/删除落到新输入框。
+        if !sameDocument, update.sequence < latestRequest { return }
+        if sameDocument {
+            if !update.committed.isEmpty {
+                textDocumentProxy.insertText(update.committed)
+                // insertText 在 iOS 上会自动替换并清除当前 markedText
+                hasMarkedText = false
+                lastMarkedText = ""
+                InputCoach.shared.noteChars(update.committed.count)
+                if update.sequence >= latestRequest { handwritingPanel?.clear() }
+                scheduleSave()
+            }
+            if update.deletes > 0 {
+                clearMarkedTextIfNeeded()
+                InputCoach.shared.noteDelete()
+            }
+            for _ in 0..<update.deletes { textDocumentProxy.deleteBackward() }
         }
         guard update.sequence >= latestRequest else { return }
+        // 最新的状态快照始终刷新 UI：个别宿主 App 的 documentIdentifier 会抖动/更新滞后，
+        // 不能因为一次 ID 不一致就把候选词和拼音一起丢掉，造成候选栏整片空白。
         candidates = update.snapshot.candidates
         predictions = update.snapshot.predictions
         learnedCandidates = update.snapshot.learnedWords

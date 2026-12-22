@@ -82,19 +82,7 @@ final class MobileEngine {
         let snapshot: Snapshot
         let committed: String
         let deletes: Int
-        let undoneCommit: String?
     }
-    /// 上屏后 1.5 秒内按退格可一键撤回回组合态，便于快打误选后即时反悔。
-    static let commitUndoWindow: TimeInterval = 1.5
-    var clock: () -> TimeInterval = { Date().timeIntervalSinceReferenceDate }
-    private struct RecentCommit {
-        let raw: String
-        let committed: String
-        let mode: String
-        let document: UUID?
-        let timestamp: TimeInterval
-    }
-    private var recentCommit: RecentCommit?
     /// 合并后的候选：来源不同但统一带「学习次数」与「消耗原始字符/数字数（用于部分上屏留尾）」。
     private struct MergedCandidate {
         let text: String
@@ -125,8 +113,9 @@ final class MobileEngine {
     private var choices: [Choice] = []
     private var decoded = Snapshot()
     private var handwriting: HandwritingRecognizer?
-    /// 表情拼音搜索的会话（内核 emoji 解码器：141 表情带拼音别名）。
-    private var emojiSession: OpaquePointer?
+    /// 会话模式下「用户实际敲入的原始串」镜像。Rust 会话返回的 raw 为空时用它兜底/重喂，
+    /// 避免任何一次会话状态丢失就把候选和拼音一起清空。
+    private var rawIntent = ""
     private var layers: URL?
     private var composerCache: MobilePhraseComposer?
     private var syllableTableCache: Set<String>?
@@ -151,11 +140,10 @@ final class MobileEngine {
         queue.async { [self] in self.bundle = bundle }
         return submit(.mode(mode), document: nil)
     }
-    /// 收到系统内存警告时在串行队列上回收非关键缓存（手写 JS 引擎、表情会话、短语缓存、Rust 全局词典缓存）。
+    /// 收到系统内存警告时在串行队列上回收非关键缓存（手写 JS 引擎、短语缓存、Rust 全局词典缓存）。
     func trimMemory() {
         queue.async { [self] in
             handwriting = nil
-            if let emojiSession { liana_free(emojiSession); self.emojiSession = nil }
             learnedCache = nil
             composerCache?.invalidateCache()
             composerCache = nil
@@ -173,80 +161,65 @@ final class MobileEngine {
                 var committed = ""
                 var deletes = 0
                 var message: String?
-                var undoneCommit: String?
-                let priorRaw = raw
                 switch action {
                 case .mode(let value):
-                    recentCommit = nil
                     activePredictions = []
                     committed = commitAll()
                     save()
                     if let session { liana_free(session) }; session = nil
-                    mode = value; raw = ""; t9LockedSyllables = []; choices = []; handwriting = nil
+                    mode = value; raw = ""; rawIntent = ""; t9LockedSyllables = []; choices = []; handwriting = nil
                     if !["wubi", "handwriting"].contains(mode) { createSession(sessionMode: mode == "t9" ? "pinyin" : mode) }
                 case .feed(let text):
-                    recentCommit = nil
                     activePredictions = []
                     if externalComposition { committed = commitAll() }
                     if ["t9", "wubi"].contains(mode) {
                         if mode == "wubi", raw.count >= 4 { committed = commitAll() }
                         raw += text.lowercased()
+                        rawIntent = raw
                     } else if let session {
-                        for character in text { _ = liana_feed(session, String(character)) }
+                        for character in text where liana_feed(session, String(character)) != 0 {
+                            rawIntent.append(character)
+                        }
                     } else {
                         // 会话没建起来（设备上随包词典加载失败）时也要留得住输入，
                         // 交给本地词库的回退路径组合候选，不能整串丢掉。
                         raw += text.lowercased()
+                        rawIntent = raw
                     }
                 case .backspace:
                     activePredictions = []
-                    if externalComposition { raw = ""; choices = []; externalComposition = false; recentCommit = nil }
+                    if externalComposition { raw = ""; choices = []; externalComposition = false; rawIntent = "" }
                     else if mode == "t9", !t9LockedSyllables.isEmpty { t9LockedSyllables.removeLast() }
                     else if raw.isEmpty {
-                        if let undo = recentCommit,
-                           undo.mode == mode,
-                           undo.document == document,
-                           clock() - undo.timestamp <= Self.commitUndoWindow {
-                            recentCommit = nil
-                            deletes = undo.committed.count
-                            undoneCommit = undo.committed
-                            if ["t9", "wubi"].contains(mode) {
-                                raw = undo.raw
-                                choices = []
-                            } else if let session {
-                                _ = liana_clear(session)
-                                for ch in undo.raw { _ = liana_feed(session, String(ch)) }
-                            } else {
-                                raw = undo.raw
-                                choices = []
-                            }
-                        } else {
-                            recentCommit = nil
-                            deletes = 1
-                        }
+                        // 已上屏的文字就是输入框里的普通文本：退格只删一个字，
+                        // 绝不撤回成组合态（用户明确要求：确认后按删除不能退回原来的字）。
+                        deletes = 1
                     }
-                    else if ["t9", "wubi"].contains(mode) { raw.removeLast(); choices = [] }
-                    else if let session { _ = liana_backspace(session) }
-                    else { raw.removeLast(); choices = [] }
+                    else if ["t9", "wubi"].contains(mode) { raw.removeLast(); choices = []; rawIntent = raw }
+                    else if let session {
+                        _ = liana_backspace(session)
+                        if !rawIntent.isEmpty { rawIntent.removeLast() }
+                    }
+                    else { raw.removeLast(); choices = []; rawIntent = raw }
                 case .space:
                     if !choices.isEmpty { committed = select(0) }
                     else if !raw.isEmpty { committed = commitAll() }
-                    else { committed = " "; recentCommit = nil; if let session { liana_reset_context(session) } }
-                    if !priorRaw.isEmpty, committed.count >= 2, raw.isEmpty {
-                        recentCommit = RecentCommit(raw: priorRaw, committed: committed, mode: mode, document: document, timestamp: clock())
-                    }
+                    else { committed = " "; if let session { liana_reset_context(session) } }
+                    if raw.isEmpty { rawIntent = "" }
                 case .enter:
                     committed = raw.isEmpty && choices.isEmpty ? "\n" : commitAll()
                     if let session { liana_reset_context(session) }
-                    if !priorRaw.isEmpty, committed.count >= 2, raw.isEmpty {
-                        recentCommit = RecentCommit(raw: priorRaw, committed: committed, mode: mode, document: document, timestamp: clock())
-                    } else if priorRaw.isEmpty {
-                        recentCommit = nil
-                    }
-                case .literal(let text): recentCommit = nil; activePredictions = []; committed = commitAll() + text; if let session { liana_reset_context(session) }
-                case .clear: recentCommit = nil; activePredictions = []; raw = ""; t9LockedSyllables = []; choices = []; externalComposition = false; lastCommittedTail = ""; if let session { liana_clear(session); liana_reset_context(session) }
+                    if raw.isEmpty { rawIntent = "" }
+                case .literal(let text):
+                    activePredictions = []
+                    committed = commitAll() + text
+                    rawIntent = raw
+                    if let session { liana_reset_context(session) }
+                case .clear:
+                    activePredictions = []
+                    raw = ""; rawIntent = ""; t9LockedSyllables = []; choices = []; externalComposition = false; lastCommittedTail = ""
+                    if let session { liana_clear(session); liana_reset_context(session) }
                 case .selectPrediction(let text):
-                    recentCommit = nil
                     if !text.isEmpty {
                         committed = text
                         if let session {
@@ -298,10 +271,12 @@ final class MobileEngine {
                         t9LockedSyllables = Array(t9LockedSyllables.prefix(index))
                     }
                 case .select(let index, let expected, let text):
+                    let isEmoji = EmojiCatalog.isEmojiGlyph(text)
                     if externalComposition, raw == expected {
-                        committed = text; database().learn(text, raw: raw); learnedCache = nil
-                        raw = ""; t9LockedSyllables = []; choices = []; externalComposition = false
-                        if let session { _ = liana_record_commit(session, text); liana_clear(session) }
+                        if !isEmoji { database().learn(text, raw: raw); learnedCache = nil }
+                        committed = text
+                        raw = ""; rawIntent = ""; t9LockedSyllables = []; choices = []; externalComposition = false
+                        if let session { if !isEmoji { _ = liana_record_commit(session, text) }; liana_clear(session) }
                     } else if raw == expected, choices.indices.contains(index), choices[index].text == text { committed = select(index) }
                     else if raw.hasPrefix(expected), !expected.isEmpty {
                         // A new key may have reached the worker while an older candidate
@@ -309,26 +284,26 @@ final class MobileEngine {
                         let suffix = String(raw.dropFirst(expected.count))
                         if ["t9", "wubi"].contains(mode) {
                             committed = text
-                            database().learn(text, raw: expected)
-                            learnedCache = nil
-                            composerCache?.invalidateCache()
-                            if let session { _ = liana_record_commit(session, text); liana_clear(session) }
+                            if !isEmoji { database().learn(text, raw: expected); learnedCache = nil; composerCache?.invalidateCache() }
+                            if let session { if !isEmoji { _ = liana_record_commit(session, text) }; liana_clear(session) }
                             raw = suffix
+                            rawIntent = suffix
                             t9LockedSyllables = []
                             choices = []
                         } else if let session {
                             liana_clear(session)
-                            for c in expected { _ = liana_feed(session, String(c)) }
+                            for c in expected where liana_feed(session, String(c)) != 0 { rawIntent.append(c) }
+                            rawIntent = expected
                             refresh()
                             if let match = choices.firstIndex(where: { $0.text == text }) { committed = select(match) }
-                            else { committed = text; _ = liana_record_commit(session, text); liana_clear(session) }
-                            for c in suffix { _ = liana_feed(session, String(c)) }
-                        } else { committed = text; raw = suffix; choices = [] }
-                    }
-                    if !priorRaw.isEmpty, committed.count >= 2, raw.isEmpty {
-                        recentCommit = RecentCommit(raw: priorRaw, committed: committed, mode: mode, document: document, timestamp: clock())
-                    } else {
-                        recentCommit = nil
+                            else {
+                                committed = text
+                                if !isEmoji { _ = liana_record_commit(session, text) }
+                                liana_clear(session)
+                                rawIntent = ""
+                            }
+                            for c in suffix where liana_feed(session, String(c)) != 0 { rawIntent.append(c) }
+                        } else { committed = text; raw = suffix; rawIntent = suffix; choices = [] }
                     }
                 case .traditional(let enabled): traditional = enabled; if let session { _ = liana_set_traditional(session, enabled ? 1 : 0) }
                 case .save: save()
@@ -342,6 +317,7 @@ final class MobileEngine {
                     composerCache?.invalidateCache()
                 case .importWords(let words):
                     committed = commitAll()
+                    rawIntent = raw
                     let count = database().importWords(words)
                     composerCache?.invalidateCache()
                     syllableTableCache = nil
@@ -351,11 +327,13 @@ final class MobileEngine {
                     message = "已导入 \(count) 条词语"
                 case .glide(let points, let centers, let english):
                     committed = commitAll()
+                    rawIntent = ""
                     let matches = GlideDecoder.decode(points: points, centers: centers, lexicon: database(), english: english)
                     raw = "滑动"
                     externalComposition = true
                     choices = matches.map { Choice(text: $0.word, core: nil, consumed: 0) }
                 case .handwriting(let strokes):
+                    rawIntent = ""
                     if strokes.isEmpty { raw = ""; choices = [] }
                     else {
                         if handwriting == nil { handwriting = HandwritingRecognizer(bundle: bundle) }
@@ -398,16 +376,21 @@ final class MobileEngine {
                     decoded.predictions = activePredictions
                 }
                 if let message { decoded.message = message }
-                let update = Update(sequence: number, document: document, snapshot: decoded, committed: committed, deletes: deletes, undoneCommit: undoneCommit)
+                let update = Update(sequence: number, document: document, snapshot: decoded, committed: committed, deletes: deletes)
                 DispatchQueue.main.async { [weak self] in self?.onUpdate?(update) }
             }
         }
         return number
     }
     func whenIdle(_ completion: @escaping () -> Void) { queue.async { DispatchQueue.main.async(execute: completion) } }
+    /// 仅回归测试使用：模拟设备会话缓冲意外丢失，验证 rawIntent 能兜底恢复拼音与候选。
+    func resetSessionBufferForTesting() {
+        queue.sync {
+            if let session { _ = liana_clear(session) }
+        }
+    }
     deinit {
         if let session { liana_free(session) }
-        if let emojiSession { liana_free(emojiSession) }
     }
     /// 学会的词（输入教练面板用）。严格在串行队列访问 SQLite，回调切回主线程。
     func learnedWords(preview: Bool = false, completion: @escaping ([(word: String, count: Int)]) -> Void) {
@@ -472,6 +455,27 @@ final class MobileEngine {
         if let saved = UserDefaults.standard.string(forKey: "user_dict_tsv"), let session { _ = liana_user_import(session, saved) }
         if let session { _ = liana_set_traditional(session, traditional ? 1 : 0) }
     }
+    private struct SessionComposition {
+        let raw: String
+        let preedit: String
+        let choices: [(text: String, core: Int?)]
+    }
+
+    /// 读取 Rust 会话的组合态 JSON；返回 nil 表示指针/JSON 不可用（需要按 rawIntent 兜底）。
+    private func sessionComposition(_ session: OpaquePointer) -> SessionComposition? {
+        guard let pointer = liana_composition_json(session) else { return nil }
+        let data = Data(String(cString: pointer).utf8)
+        liana_free_string(pointer)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let sessionRaw = object["raw"] as? String ?? ""
+        let sessionPreedit = object["preedit"] as? String ?? sessionRaw
+        let candidates = object["candidates"] as? [[String: Any]] ?? []
+        let parsed = candidates.prefix(Self.candidateLimit).enumerated().compactMap { index, item in
+            (item["text"] as? String).map { ($0, index) }
+        }
+        return SessionComposition(raw: sessionRaw, preedit: sessionPreedit, choices: parsed)
+    }
+
     /// 候选分层合并：本地整串精确命中 → Rust 会话 → 分段组合 → 音节兜底。
     /// 去重后截断 9 个；会话候选保留原始索引，选择/学习仍走原有逻辑。
     private func refresh() {
@@ -490,16 +494,49 @@ final class MobileEngine {
         // t9 的 Rust 会话只是 LM 查询的临时工（下面 T9 分支手动喂码、用完即清），
         // 输入权威始终是本地 raw（数字串）。不能让空会话返回的 raw="" 覆盖它——
         // 0.37.0 给 t9 建会话后，每次刷新都把刚按的数字清掉，候选栏全空。
-        if mode != "t9", let session, let pointer = liana_composition_json(session) {
-            let data = Data(String(cString: pointer).utf8)
-            liana_free_string(pointer)
-            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                raw = object["raw"] as? String ?? ""
-                preedit = object["preedit"] as? String ?? raw
-                let candidates = object["candidates"] as? [[String: Any]] ?? []
-                sessionChoices = candidates.prefix(Self.candidateLimit).enumerated().compactMap { index, item in
-                    (item["text"] as? String).map { ($0, index) }
+        // 其他模式也同样保护：Swift 侧 rawIntent 记录用户实际敲入的串；会话 JSON 丢失
+        // 或 buffer 为空时按 rawIntent 重喂/兜底，绝不让拼音和候选同时变空白。
+        if mode != "t9" {
+            if let session {
+                let expected = rawIntent
+                var composition = sessionComposition(session)
+                // 会话既可能整段丢失（raw 为空），也可能丢了前缀后又吃进新键（raw 是 expected 的短后缀/前缀）。
+                let lostState: Bool
+                if let composition {
+                    // 正常时会话 raw 与 rawIntent 完全一致；若只剩新键（后缀）或丢尾（前缀），
+                    // 说明会话缓冲曾丢失过，按完整 rawIntent 重喂。
+                    let shorter = composition.raw.count < expected.count
+                    let mismatchedPrefix = shorter && (expected.hasPrefix(composition.raw) || expected.hasSuffix(composition.raw))
+                    lostState = composition.raw.isEmpty || mismatchedPrefix
+                } else {
+                    lostState = true
                 }
+                if expected.isEmpty == false, lostState {
+                    _ = liana_clear(session)
+                    var accepted = ""
+                    for character in expected where liana_feed(session, String(character)) != 0 {
+                        accepted.append(character)
+                    }
+                    rawIntent = accepted
+                    composition = sessionComposition(session)
+                }
+                if var composition {
+                    if composition.raw.isEmpty, !rawIntent.isEmpty {
+                        composition = SessionComposition(raw: rawIntent, preedit: rawIntent, choices: [])
+                    }
+                    raw = composition.raw
+                    preedit = composition.preedit.isEmpty ? composition.raw : composition.preedit
+                    sessionChoices = composition.choices
+                    if !composition.raw.isEmpty { rawIntent = composition.raw }
+                } else {
+                    raw = rawIntent
+                    preedit = raw
+                    sessionChoices = []
+                }
+            } else {
+                raw = rawIntent
+                preedit = raw
+                sessionChoices = []
             }
         }
         // 全拼直接可用；双拼用会话 preedit 里的全拼（如 nihc → "ni hao"）去查库。
@@ -770,6 +807,10 @@ final class MobileEngine {
         if merged.isEmpty, !raw.isEmpty, mode == "wubi" || (mode == "en" && session == nil) {
             for word in database().lookup(raw, kind: mode) { add(word.word, nil) }
         }
+        // 任何非九宫格模式只要还有输入就必须有可见候选，不能出现「有拼音/编码但候选栏空白」。
+        if merged.isEmpty, !raw.isEmpty, mode != "t9" {
+            add(preedit.isEmpty ? raw : preedit, nil, consumed: raw.count)
+        }
         // 6) 排序重排：学习过的词**全局**提权（选过就往前排——以前只有地点/人物
         //    上下文标签命中时才生效，用户感觉「越用越不好用」）；标签组次之。
         //    学习词按学习次数分级：学得多的排更前，同次数保持词频序。
@@ -789,25 +830,21 @@ final class MobileEngine {
             }
             merged = learnedPart.sorted { $0.learned > $1.learned } + tagPart + rest
         }
-        // 7) 表情拼音搜索（表情 P2）：内核 emoji 解码器自带 141 表情的拼音别名
-        //    （daxiao → 😄）。排在候选末尾，不挤压词条；仅在非九宫格且二字以上纯字母输入时触发。
-        //    使用轻量 `liana_new("emoji")` 避免触发词典与 LM 重载。
-        if mode != "t9", raw.count >= 2, raw.allSatisfy({ $0.isASCII && $0.isLetter }) {
-            if emojiSession == nil {
-                emojiSession = liana_new("emoji")
-            }
-            if let emojiSession {
-                _ = liana_clear(emojiSession)
-                for character in raw { _ = liana_feed(emojiSession, String(character)) }
-                if let pointer = liana_composition_json(emojiSession) {
-                    let data = Data(String(cString: pointer).utf8)
-                    liana_free_string(pointer)
-                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let items = object["candidates"] as? [[String: Any]] {
-                        for item in items.prefix(4) {
-                            if let text = item["text"] as? String { add(text, nil) }
-                        }
-                    }
+        // 7) 表情拼音搜索：本地 EmojiCatalog 覆盖 12 类、300+ 表情，支持拼音全拼/前缀/
+        //    英文别名与中文名。以前在内核 emoji 会话里取完直接追加到 60 个候选末尾，
+        //    基本被 prefix(60) 截掉；现在插到候选前部（前两个中文候选之后），保证可见。
+        if mode != "t9", raw.count >= 2, raw.allSatisfy({ $0.isASCII && $0.isLetter }),
+           mode == "pinyin" || mode == "flypy" || mode == "mspy" || mode == "zrm" {
+            let emojiMatches = EmojiCatalog.search(raw, limit: 12)
+            if !emojiMatches.isEmpty {
+                var insertAt = min(2, merged.count)
+                var inserted = 0
+                for glyph in emojiMatches where !seen.contains(glyph) {
+                    seen.insert(glyph)
+                    merged.insert(MergedCandidate(text: glyph, core: nil, learned: 0, consumed: raw.count), at: insertAt)
+                    insertAt += 1
+                    inserted += 1
+                    if inserted >= 8 || insertAt >= 10 { break }
                 }
             }
         }
@@ -979,44 +1016,64 @@ final class MobileEngine {
     private func select(_ index: Int) -> String {
         guard choices.indices.contains(index) else { return "" }
         let choice = choices[index]
+        let isEmoji = EmojiCatalog.isEmojiGlyph(choice.text)
         if let core = choice.core, let session, let pointer = liana_select(session, UInt32(core)) {
             let text = String(cString: pointer); liana_free_string(pointer)
             // 会话候选也要写本地学习：下次整串精确层同样优先（core == nil 分支不再重复）。
-            database().learn(text, raw: raw)
-            learnedCache = nil
-            composerCache?.invalidateCache()
+            if !isEmoji {
+                database().learn(text, raw: raw)
+                learnedCache = nil
+                composerCache?.invalidateCache()
+            }
+            // 同步会话消费后剩下的输入，避免 refresh 的 rawIntent 兜底误把旧串重喂回来。
+            rawIntent = sessionComposition(session)?.raw ?? ""
             refresh()
             return text
         }
         let consumed = choice.consumed > 0 ? min(choice.consumed, raw.count) : raw.count
         let consumedRaw = String(raw.prefix(consumed))
-        database().learn(choice.text, raw: consumedRaw.isEmpty ? raw : consumedRaw)
-        learnedCache = nil
-        composerCache?.invalidateCache()
-        if let session { _ = liana_record_commit(session, choice.text); liana_clear(session) }
+        if !isEmoji {
+            database().learn(choice.text, raw: consumedRaw.isEmpty ? raw : consumedRaw)
+            learnedCache = nil
+            composerCache?.invalidateCache()
+        }
+        if let session {
+            if !isEmoji { _ = liana_record_commit(session, choice.text) }
+            liana_clear(session)
+        }
         if mode == "t9", consumed > 0, consumed < raw.count {
             // 部分选字/短词：只扣除消耗的前缀数字与对应已锁音节，保留剩余数字继续组词
             raw = String(raw.dropFirst(consumed))
+            rawIntent = raw
             consumeT9LockedPrefix(digitsCount: consumed)
             choices = []
             externalComposition = false
             refresh()
             return choice.text
         }
-        raw = ""; t9LockedSyllables = []; choices = []; externalComposition = false
+        raw = ""; rawIntent = ""; t9LockedSyllables = []; choices = []; externalComposition = false
         return choice.text
     }
     private func commitAll() -> String {
-        if choices.isEmpty && (mode == "handwriting" || externalComposition) { raw = ""; t9LockedSyllables = []; externalComposition = false; return "" }
+        if choices.isEmpty && (mode == "handwriting" || externalComposition) {
+            raw = ""; rawIntent = ""; t9LockedSyllables = []; externalComposition = false; return ""
+        }
         var output = ""
         var attempts = 0
         while !raw.isEmpty && attempts < 64 {
             let before = raw
             if !choices.isEmpty { output += select(0) }
-            else if let session, let pointer = liana_commit_raw(session) { output += String(cString: pointer); liana_free_string(pointer); refresh() }
-            else { output += raw; raw = "" }
+            else if let session, let pointer = liana_commit_raw(session) {
+                output += String(cString: pointer); liana_free_string(pointer)
+                rawIntent = ""
+                refresh()
+            } else { output += raw; raw = ""; rawIntent = "" }
             attempts += 1
-            if before == raw { raw = ""; t9LockedSyllables = []; choices = []; if let session { liana_clear(session) }; break }
+            if before == raw {
+                raw = ""; rawIntent = ""; t9LockedSyllables = []; choices = []
+                if let session { liana_clear(session) }
+                break
+            }
         }
         t9LockedSyllables = []
         return output

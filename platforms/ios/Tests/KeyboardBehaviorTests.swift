@@ -1491,7 +1491,7 @@ final class KeyboardBehaviorTests: XCTestCase {
         XCTAssertEqual(emitted, ["n", "i"], "高速交替输入严格保序且零吞键")
     }
 
-    func testPinyinOneSwapTranspositionAndPostCommitUndo() throws {
+    func testPinyinOneSwapTranspositionAndBackspaceAfterCommit() throws {
         let keyboard = fixture()
         // 1-swap 纠错：输入 nihoa 应把「你好」救回首位候选
         try typePinyin("nihoa", keyboard)
@@ -1505,16 +1505,18 @@ final class KeyboardBehaviorTests: XCTestCase {
                       "nihap 应通过邻键纠错出「你好」，实际：\(candidateTitles(keyboard).prefix(5))")
         try tap("composition.clear", keyboard)
 
-        // 上屏后 1.5s 内退格反悔撤回回组合态（全拼）
+        // 上屏后按退格 = 普通删除 1 个字，绝不撤回成旧组合态/旧候选（全拼）
         try typePinyin("nihao", keyboard)
         XCTAssertEqual(try button("candidate.0", keyboard).title(for: .normal), "你好")
         try tap("key.空格", keyboard)
         XCTAssertEqual(keyboard.document.text, "你好")
         try tap("key.⌫", keyboard)
-        XCTAssertEqual(keyboard.document.text, "", "1.5s 内退格应整词撤回刚上屏的「你好」")
-        XCTAssertEqual(try button("candidate.0", keyboard).title(for: .normal), "你好", "撤回后应恢复候选栏供重选")
+        XCTAssertEqual(keyboard.document.text, "你", "上屏后退格应只删最后一个字，不能整词撤回")
+        XCTAssertFalse(candidateTitles(keyboard).contains("你好"), "上屏后退格不应恢复旧候选")
+        try tap("key.⌫", keyboard)
+        XCTAssertEqual(keyboard.document.text, "", "继续退格才删掉剩余的字")
 
-        // T9 同样支持 1.5s 上屏退格反悔撤回
+        // T9 上屏后同样只删 1 个字，不退回九键组合态
         UserDefaults.standard.set("t9", forKey: "keyboard.method")
         let t9 = fixture()
         try typeNineKey("64426", t9)
@@ -1522,8 +1524,33 @@ final class KeyboardBehaviorTests: XCTestCase {
         try tap("key.空格", t9)
         XCTAssertEqual(t9.document.text, "你好")
         try tap("key.⌫", t9)
-        XCTAssertEqual(t9.document.text, "", "T9 1.5s 内退格应整词撤回并回到九键组合态")
-        XCTAssertEqual(try button("candidate.0", t9).title(for: .normal), "你好")
+        XCTAssertEqual(t9.document.text, "你", "T9 上屏后退格应只删最后一个字，不能撤回回组合态")
+        XCTAssertFalse(candidateTitles(t9).contains("你好"), "T9 上屏后退格不应恢复旧候选")
+    }
+
+    func testEmojiPinyinCandidatesAndEmojiPanel() throws {
+        let keyboard = fixture()
+        // 拼音候选栏直接出表情，且出现在首屏（不会被 60 条候选上限截掉）
+        try typePinyin("daxiao", keyboard)
+        let titles = candidateTitles(keyboard)
+        XCTAssertTrue(titles.prefix(10).contains("😄"), "daxiao 候选首屏应有「😄」，实际：\(titles.prefix(12))")
+        let index = try XCTUnwrap(titles.firstIndex(of: "😄"))
+        try tap("candidate.\(index)", keyboard)
+        XCTAssertEqual(keyboard.document.text, "😄")
+        try tap("key.⌫", keyboard)
+        XCTAssertEqual(keyboard.document.text, "", "表情上屏后退格同样应普通删除")
+
+        // 表情面板：分类网格与颜文字都在，点表情可上屏
+        try tap("faces.open", keyboard)
+        let tabs = try XCTUnwrap(allViews(keyboard.view).compactMap { $0 as? UISegmentedControl }.first { $0.accessibilityIdentifier == "tools.section" })
+        XCTAssertEqual(tabs.selectedSegmentIndex, 1)
+        XCTAssertNotNil(try button("faces.category.1", keyboard))
+        try tap("faces.category.1", keyboard)
+        try tap("face.1.0", keyboard)
+        XCTAssertEqual(keyboard.document.text, "😀")
+        // 最后一个分类是颜文字，仍然保留
+        let lastCategory = 1 + EmojiCatalog.categories.count
+        XCTAssertNotNil(try button("faces.category.\(lastCategory)", keyboard))
     }
 
     // MARK: - 阶段 1：L1 固定品牌键 + L2 4×2 抽屉 + 前端「定制工具栏」增删改序

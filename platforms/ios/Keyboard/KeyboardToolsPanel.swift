@@ -18,7 +18,7 @@ final class KeyboardToolsPanel: UIView {
     private let content = LianaUI.vertical(spacing: 6)
     private let message = LianaUI.label("", size: 12, muted: true)
     private let tabs = LianaUI.segment(["输入", "表情", "同步", "词库"])
-    /// 表情分类浏览的当前分类（KaomojiCatalog 下标）。
+    /// 表情浏览的当前分类：0 = 最近，1...EmojiCatalog.categories.count = 表情分类，最后 = 颜文字。
     private var faceCategory = 0
     private let method: MobileInputMethod
     private let hasFullAccess: () -> Bool
@@ -71,6 +71,17 @@ final class KeyboardToolsPanel: UIView {
         button.addAction(UIAction { _ in action() }, for: .touchUpInside); return button
     }
     private func row(_ views: [UIView]) -> UIStackView { let row = UIStackView(arrangedSubviews: views); row.distribution = .fillEqually; row.spacing = 6; return row }
+    private func emojiButton(_ glyph: String, id: String, action: @escaping () -> Void) -> LianaPressButton {
+        let button = LianaPressButton(frame: .zero); button.surface = .utility; button.rounded = 9
+        button.setTitle(glyph, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 25)
+        button.titleLabel?.textAlignment = .center
+        button.accessibilityIdentifier = id
+        button.accessibilityLabel = EmojiCatalog.info(for: glyph)?.name ?? glyph
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return button
+    }
     private func render() {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
         message.isHidden = true
@@ -90,10 +101,10 @@ final class KeyboardToolsPanel: UIView {
             for i in stride(from: 0, to: items.count, by: 3) { content.addArrangedSubview(row(Array(items[i..<min(i+3,items.count)]))) }
         case 1:
             content.spacing = 6
-            // 分类行：横滚小按钮，选中高亮（KaomojiCatalog 数据表）
-            let categories = KaomojiCatalog.categories
-            let chips = UIStackView(arrangedSubviews: categories.enumerated().map { index, category -> UIButton in
-                let chip = button(category.name, id: "faces.category.\(index)") { [weak self] in
+            let emojiCategories = EmojiCatalog.categories
+            let labels = ["最近"] + emojiCategories + ["颜文字"]
+            let chipStack = UIStackView(arrangedSubviews: labels.enumerated().map { index, label -> UIButton in
+                let chip = button(label, id: "faces.category.\(index)") { [weak self] in
                     guard let self, self.faceCategory != index else { return }
                     self.faceCategory = index
                     self.render()
@@ -103,26 +114,57 @@ final class KeyboardToolsPanel: UIView {
                 chip.titleLabel?.adjustsFontSizeToFitWidth = true
                 return chip
             })
-            chips.spacing = 4
+            chipStack.spacing = 4
             let chipScroll = LianaScrollView()
             chipScroll.showsHorizontalScrollIndicator = false
             chipScroll.translatesAutoresizingMaskIntoConstraints = false
-            chips.translatesAutoresizingMaskIntoConstraints = false
-            chipScroll.addSubview(chips)
+            chipStack.translatesAutoresizingMaskIntoConstraints = false
+            chipScroll.addSubview(chipStack)
             NSLayoutConstraint.activate([
-                chips.leadingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.leadingAnchor, constant: 4),
-                chips.trailingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.trailingAnchor, constant: -4),
-                chips.topAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.topAnchor),
-                chips.bottomAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.bottomAnchor),
-                chips.heightAnchor.constraint(equalTo: chipScroll.frameLayoutGuide.heightAnchor),
+                chipStack.leadingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.leadingAnchor, constant: 4),
+                chipStack.trailingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.trailingAnchor, constant: -4),
+                chipStack.topAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.topAnchor),
+                chipStack.bottomAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.bottomAnchor),
+                chipStack.heightAnchor.constraint(equalTo: chipScroll.frameLayoutGuide.heightAnchor),
             ])
             chipScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
             content.addArrangedSubview(chipScroll)
 
-            let faces = KaomojiCatalog.faces(in: faceCategory)
-            for i in stride(from: 0, to: faces.count, by: 2) {
-                let cells = (i..<min(i+2,faces.count)).map { index in button(faces[index], id: "face.\(faceCategory).\(index)") { [weak self] in self?.onInsert?(faces[index]) } }
-                content.addArrangedSubview(row(cells))
+            let clampedCategory = min(labels.count - 1, max(0, faceCategory))
+            if clampedCategory == labels.count - 1 {
+                // 颜文字：完整保留原 KaomojiCatalog（10 类 × 8 个）。
+                let faces = KaomojiCatalog.allFaces
+                for i in stride(from: 0, to: faces.count, by: 2) {
+                    let cells = (i..<min(i + 2, faces.count)).map { index in
+                        button(faces[index], id: "face.\(clampedCategory).\(index)") { [weak self] in self?.onInsert?(faces[index]) }
+                    }
+                    content.addArrangedSubview(row(cells))
+                }
+            } else {
+                let glyphs: [String]
+                if clampedCategory == 0 {
+                    glyphs = EmojiCatalog.recentsOrDefaults()
+                } else {
+                    glyphs = EmojiCatalog.glyphs(in: emojiCategories[clampedCategory - 1])
+                }
+                let columns = 5
+                for start in stride(from: 0, to: glyphs.count, by: columns) {
+                    let slice = Array(glyphs[start..<min(start + columns, glyphs.count)])
+                    var cells: [UIView] = slice.enumerated().map { offset, glyph in
+                        let index = start + offset
+                        return emojiButton(glyph, id: "face.\(clampedCategory).\(index)") { [weak self] in
+                            EmojiCatalog.recordRecent(glyph)
+                            self?.onInsert?(glyph)
+                        }
+                    }
+                    // 末行补占位，保持单元格等宽对齐。
+                    while cells.count < columns {
+                        let spacer = UIView(); spacer.isUserInteractionEnabled = false
+                        cells.append(spacer)
+                    }
+                    content.addArrangedSubview(row(cells))
+                }
+                content.addArrangedSubview(LianaUI.label("也可以直接打字：如 daxiao、aixin、ku，候选栏会出现对应表情。", size: 12, muted: true))
             }
             content.addArrangedSubview(button("接收 App 中的 GIF", icon: "tray.and.arrow.down", id: "tools.receive") { [weak self] in self?.onReceive?() })
             reloadGIFs()
