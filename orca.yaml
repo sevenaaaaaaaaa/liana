@@ -1,0 +1,5 @@
+scripts:
+  setup: node scripts/orca-setup.mjs
+  archive: node scripts/orca-archive.mjs
+
+setupAgentStartupPolicy: wait-for-setup

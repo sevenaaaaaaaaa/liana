@@ -1,0 +1,16 @@
+# Ripgrep / Agent search exclusions
+target/
+dist/
+build/
+.gradle/
+DerivedData/
+.mimosa/
+.video_agent/
+tmp/
+platforms/android/app/src/main/assets/
+Cargo.lock
+*.wasm
+*.dylib
+*.so
+*.dll
+*.exe

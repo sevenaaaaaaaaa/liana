@@ -1,0 +1,30 @@
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.bash text eol=lf
+*.zsh text eol=lf
+Makefile text eol=lf
+Dockerfile text eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.png binary
+*.jpg binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.parquet binary
+*.duckdb binary
+*.sqlite binary
+*.db binary
+*.keystore binary
+*.jks binary
+*.p12 binary
+*.mobileprovision binary
+*.wasm binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
