@@ -57,6 +57,14 @@ struct InputSourceRegistration {
         !hitoolbox.contains(where: owns) && canonicalSubset(thirdParty.filter(owns))
     }
 
+    /// 系统菜单里实际可选的模式：允许系统只保留声明的子集，但不得重复或出现未声明 ID。
+    func acceptsVisibleSourceIDs(_ ids: [String]) -> Bool {
+        guard !ids.isEmpty, Set(ids).count == ids.count else { return false }
+        if modeIDs.isEmpty { return ids == [bundleID] }
+        let allowed = Set(modeIDs)
+        return ids.allSatisfy { allowed.contains($0) }
+    }
+
     /// 容器恰好一条；模式 ID 必须来自 Info.plist 声明、不得重复；至少一条模式。
     private func canonicalSubset(_ entries: [Entry]) -> Bool {
         let containers = entries.filter { $0["InputSourceKind"] as? String == "Keyboard Input Method" }

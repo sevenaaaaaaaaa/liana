@@ -41,6 +41,13 @@ struct InputSourceRegistrationTests {
             "tsInputModeListKey": [id + ".zh": ["TISInputSourceID": id + ".zh"],
                 id + ".hidden": ["TISInputSourceID": id + ".hidden", "tsInputModeIsVisibleKey": false]]]]
         precondition(InputSourceRegistration.declaredModes(in: info, bundleID: id) == [id + ".zh"])
-        print("Input source registration: container duplication, migration, unrelated records, fresh install, uninstall, declared modes and idempotency passed")
+        // 多语言安装会同时出现多个已启用模式；只允许声明子集、无重复，不再要求恰好一条。
+        let multi = InputSourceRegistration(bundleID: id, modeIDs: [id + ".zh", id + ".en", id + ".ja"])
+        precondition(multi.acceptsVisibleSourceIDs([id + ".zh"]))
+        precondition(multi.acceptsVisibleSourceIDs([id + ".zh", id + ".en", id + ".ja"]))
+        precondition(!multi.acceptsVisibleSourceIDs([]))
+        precondition(!multi.acceptsVisibleSourceIDs([id + ".zh", id + ".zh"]))
+        precondition(!multi.acceptsVisibleSourceIDs([id + ".zh", id + ".unknown"]))
+        print("Input source registration: container duplication, migration, unrelated records, fresh install, uninstall, declared modes and visible mode checks passed")
     }
 }

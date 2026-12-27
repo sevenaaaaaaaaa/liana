@@ -140,13 +140,13 @@ private func installedAppCopies() -> [String] {
     }.sorted()
 }
 
-private func menuVisibleCount() -> Int {
-    guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] else { return 0 }
+private func visibleInputModeIDs() -> [String] {
+    guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] else { return [] }
     return list.filter { source in
         (unsafeBitCast(TISGetInputSourceProperty(source, kTISPropertyBundleID), to: CFString?.self) as String?) == inputSourceID()
         && boolProperty(source, kTISPropertyInputSourceIsSelectCapable) == true
         && boolProperty(source, kTISPropertyInputSourceIsEnabled) == true
-    }.count
+    }.map { sourceIdentifier($0) }
 }
 
 @discardableResult
@@ -182,9 +182,10 @@ private func runInstallCheck() -> Bool {
     }
 
     // 3. 系统可选模式；界面还可能持有旧缓存，不能仅凭此项断言菜单没有重复。
-    let visible = menuVisibleCount()
-    line(visible == 1, "系统可选输入模式", "\(visible) 条「松萝」", hint: "执行已安装程序的 --repair-input-source，并刷新输入法菜单后复核")
-    if visible != 1 { hardOK = false }
+    let visibleIDs = visibleInputModeIDs()
+    let visibleOK = registrationPolicy.acceptsVisibleSourceIDs(visibleIDs)
+    line(visibleOK, "系统可选输入模式", "\(visibleIDs.count) 条「松萝」", hint: "执行已安装程序的 --repair-input-source，并刷新输入法菜单后复核")
+    if !visibleOK { hardOK = false }
 
     let enabledSources = (TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource]) ?? []
     let historical = enabledSources.filter { source in
