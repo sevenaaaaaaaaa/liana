@@ -43,6 +43,29 @@ log()  { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m⚠  %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
+# github.com 的 git 传输偶发 Empty reply / 连接超时；HTTP/1.1 + 限速重试比默认 HTTP/2 稳。
+git_net() {
+    git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 "$@"
+}
+fetch_origin_tags() {
+    local attempt
+    for attempt in 1 2 3; do
+        git_net fetch --quiet --tags --force origin && return 0
+        warn "git fetch 失败（第 ${attempt}/3 次），10 秒后重试"
+        sleep 10
+    done
+    return 1
+}
+push_with_retry() {
+    local ref="$1" attempt
+    for attempt in 1 2 3; do
+        git_net push --quiet origin "$ref" && return 0
+        warn "git push $ref 失败（第 ${attempt}/3 次），10 秒后重试"
+        sleep 10
+    done
+    return 1
+}
+
 # 等待 tag 触发的 release.yml 跑完，CI 会把 Android/Linux/Windows 产物补传到 Release。
 wait_for_release_ci() {
     local sha="$1" deadline run_id status conclusion
@@ -100,9 +123,9 @@ verify_release_assets() {
 
 [[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "正式发版只在 main 上进行"
 [[ -z "$(git status --porcelain)" ]] || die "工作区不干净，请先提交或暂存"
-# --force：远端 nightly tag 每天被 daily-release 强制移动，本地旧副本会让不带
+# --force：远端 nightly tag 曾每天被 daily-release 强制移动，本地旧副本会让不带
 # --force 的 --tags 拉取以 tag 冲突拒收而失败（daily-release.sh 同款）。
-git fetch --quiet --tags --force origin || die "git fetch 失败"
+fetch_origin_tags || die "git fetch 失败"
 [[ "$(git rev-list --count HEAD..origin/main)" == 0 ]] || die "落后 origin/main，请先 pull"
 
 CUR="$(sed -n -E '/^\[workspace\.package\]/,/^\[/ s/^version = "([^"]+)"/\1/p' Cargo.toml | head -1)"
@@ -205,8 +228,8 @@ IPA_SUM="$IPA.sha256"
 # ──────────────────── 4. 推送 + GitHub Release ────────────────────
 
 log "推送 main 与 $TAG"
-git push --quiet origin main || die "push main 失败"
-git push --quiet origin "$TAG" || die "push $TAG 失败"
+push_with_retry main || die "push main 失败"
+push_with_retry "$TAG" || die "push $TAG 失败"
 
 NOTES="$(mktemp)"
 {
