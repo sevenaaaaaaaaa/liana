@@ -7,6 +7,9 @@
 # 低于下一个正式版 0.5.0）。该版本号只注入构建产物，绝不写回源文件、绝不提交。
 # 正式版（X.Y.0，紧急修复才发 X.Y.Z）用 scripts/release.sh。
 #
+# 注意（2026-12-27）：1.0 大版本前每日 Nightly 已暂停；全局调度已移除 Liana，勿恢复自动排程。
+# 本脚本仅保留供手动或 1.0 后恢复使用。
+#
 # 用法：
 #   scripts/daily-release.sh              # 完整 nightly
 #   scripts/daily-release.sh --dry-run    # 只构建 + 打包 + 校验 DMG；不动 tag/不推送/不发布/不安装

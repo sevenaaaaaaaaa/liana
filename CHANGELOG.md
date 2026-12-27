@@ -1,6 +1,12 @@
 # 更新日志
 
-松萝 Liana 面向用户的版本记录，新版本在上。每日构建见 GitHub Releases 中的 **Nightly** 预发布。
+松萝 Liana 面向用户的版本记录，新版本在上。Nightly 预发布在 1.0 前暂停。
+
+## 0.52.0 — 2026-12-27 · macOS 安装自检兼容多语言输入模式；发版补齐全平台与 iCloud IPA/APK
+
+- **macOS 安装自检不再把多语言输入模式误判成重复「松萝」**：启用简体中文/英文/日文/韩文/西班牙文多个可选模式时，`--verify-install` / `install.sh` 现在校验「模式 ID 都必须由 Info.plist 声明、不得重复、至少一条」，不再按旧的「必须恰好 1 条」误报失败；`platforms/macos/install.sh` 可正常完成注册自检。
+- **正式版发布流程补齐**：`scripts/release.sh` 会自动等待 GitHub `release.yml` 构建并校验 macOS/iOS/Android/Windows/Linux 五平台 Release 资产，下载 Android APK，运行 `platforms/macos/install.sh` 更新本机输入法，并把最新 IPA 与 APK（含 `.sha256`）同步到 iCloud Drive 根目录；1.0 大版本前暂停每日 Nightly 预发布。
+- **验证**：`scripts/test-logic.sh` 的 `input-source-registration` 新增多模式验收断言；本机安装自检通过。
 
 ## 0.51.0 — 2026-12-22 · 精确全拼候选去噪：清理错拼音词，高频虚字不再拼出「的一/的以」
 

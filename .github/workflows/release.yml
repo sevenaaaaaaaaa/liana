@@ -294,8 +294,8 @@ jobs:
       - name: 创建 Release 并挂载产物
         env:
           GH_TOKEN: ${{ github.token }}
-        # scripts/daily-release.sh 可能已在本机建好 Release 并挂上本地 DMG：
-        # 此时只补传缺失的产物（Android / Linux），同名资产不覆盖
+        # scripts/release.sh 可能已在本机建好 Release 并挂上本地 DMG/IPA：
+        # 此时只补传缺失的产物（Android / Linux / Windows），同名资产不覆盖
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             existing="$(gh release view "$RELEASE_TAG" --json assets -q '.assets[].name')"
